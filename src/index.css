@@ -167,6 +167,97 @@ mark.oi-hl-underline {
   border-right: none !important;
 }
 
+/* 3D Card Flip Studio Switcher */
+.studio-flip-btn-scene {
+  perspective: 720px;
+}
+
+.studio-flip-btn-card {
+  transform-style: preserve-3d;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.studio-flip-btn-card[data-flipped="true"] {
+  transform: rotateY(180deg);
+}
+
+.studio-flip-btn-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.studio-flip-btn-face-back {
+  transform: rotateY(180deg);
+}
+
+@keyframes studioCardFlipOutForward {
+  0% {
+    transform: perspective(1800px) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(1800px) rotateY(86deg) scale(0.965);
+    opacity: 0.3;
+  }
+}
+
+@keyframes studioCardFlipInForward {
+  0% {
+    transform: perspective(1800px) rotateY(-86deg) scale(0.965);
+    opacity: 0.3;
+  }
+  100% {
+    transform: perspective(1800px) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes studioCardFlipOutBackward {
+  0% {
+    transform: perspective(1800px) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(1800px) rotateY(-86deg) scale(0.965);
+    opacity: 0.3;
+  }
+}
+
+@keyframes studioCardFlipInBackward {
+  0% {
+    transform: perspective(1800px) rotateY(86deg) scale(0.965);
+    opacity: 0.3;
+  }
+  100% {
+    transform: perspective(1800px) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+.studio-stage-flip-out-forward {
+  transform-origin: center center;
+  will-change: transform, opacity;
+  animation: studioCardFlipOutForward 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.studio-stage-flip-in-forward {
+  transform-origin: center center;
+  will-change: transform, opacity;
+  animation: studioCardFlipInForward 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.studio-stage-flip-out-backward {
+  transform-origin: center center;
+  will-change: transform, opacity;
+  animation: studioCardFlipOutBackward 180ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.studio-stage-flip-in-backward {
+  transform-origin: center center;
+  will-change: transform, opacity;
+  animation: studioCardFlipInBackward 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

@@ -82,13 +82,13 @@ export const GuideModal: React.FC<GuideModalProps> = ({
         chapterZh: '工作区导航',
         chapterEn: 'Navigation',
         selector: '[data-tour="studio-switcher"]',
-        titleZh: '双工作室自由切换',
-        titleEn: 'Dual-Studio Switcher',
+        titleZh: '卡片翻转切换工作室',
+        titleEn: 'Flip-Card Studio Switcher',
         bodyZh:
-          '顶部导航将全站整合为两大核心工作区：Code Studio 用于代码美化、题面划词标记与多样例对比；Algorithm Studio 用于算法可视化创作与步骤动画推演。',
+          '界面平时只展示当前激活的工作区。点击顶部中央的卡片切换器即可 3D 翻转切换至另一工作室：正面为 Code Studio（代码美化、重点标记与样例对比），背面为 Algorithm Studio（算法可视化与时间轴推演）。',
         bodyEn:
-          'Switch between Code Studio (code cards, problem highlights, sample diffs) and Algorithm Studio (interactive algorithm trace canvas).',
-        actionHintZh: '提示：切换工作室后画布草稿会自动保留在浏览器本地。',
+          'Only the active studio is displayed at a time. Click the center card switcher to flip between Code Studio (code styling, highlights, sample diffs) and Algorithm Studio (interactive algorithm trace canvas).',
+        actionHintZh: '提示：翻转切换后原有画布草稿会自动保留在浏览器本地。',
         actionHintEn: 'Drafts across both studios persist locally.',
       },
       {
@@ -310,11 +310,13 @@ export const GuideModal: React.FC<GuideModalProps> = ({
     scrollAndMeasure();
     const t1 = window.setTimeout(scrollAndMeasure, 80);
     const t2 = window.setTimeout(measureTarget, 260);
+    const t3 = window.setTimeout(measureTarget, 460);
     window.addEventListener('resize', measureTarget);
     window.addEventListener('scroll', measureTarget, true);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
+      window.clearTimeout(t3);
       window.removeEventListener('resize', measureTarget);
       window.removeEventListener('scroll', measureTarget, true);
     };

@@ -7,14 +7,16 @@ export default function handleApi(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://localhost');
   if (url.pathname === '/api/handler') {
     const pathParam = url.searchParams.get('__ct_path');
-    // Vercel may pass the rewrite destination as the request URL.
     if (
       pathParam &&
       !/[?#\\\s]/.test(pathParam) &&
       !pathParam.split('/').some((part) => part === '.' || part === '..')
     ) {
-      req.url = '/api/' + pathParam;
+      url.searchParams.delete('__ct_path');
+      const qs = url.searchParams.toString();
+      const cleanedPath = pathParam.replace(/^\/+/, '');
+      req.url = `/api/${cleanedPath}${qs ? `?${qs}` : ''}`;
     }
   }
-  app(req, res);
+  return app(req, res);
 }

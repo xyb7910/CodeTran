@@ -23,6 +23,7 @@ export interface CloudWorkspaceRecord {
 }
 
 export interface TransitStore {
+  readonly backend: 'file' | 'redis';
   ready(): Promise<void>;
   create(record: TransitRecord): Promise<boolean>;
   find(code: string): Promise<TransitRecord | null>;
@@ -80,6 +81,7 @@ function fileStore(): TransitStore {
   const counters = new Map<string, { count: number; expires: number }>();
 
   return {
+    backend: 'file',
     async ready() {
       load();
     },
@@ -180,6 +182,29 @@ function validateRedisUrl(rawUrl: string | undefined): string | null {
   }
 }
 
+function discoverRedisRestCredentials(): { url?: string; token?: string } {
+  const directPairs: Array<[string, string]> = [
+    ['KV_REST_API_URL', 'KV_REST_API_TOKEN'],
+    ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'],
+    ['VERCEL_KV_REST_API_URL', 'VERCEL_KV_REST_API_TOKEN'],
+  ];
+  for (const [urlKey, tokenKey] of directPairs) {
+    const url = process.env[urlKey]?.trim();
+    const token = process.env[tokenKey]?.trim();
+    if (url && token) return { url, token };
+  }
+  // Support custom Vercel Marketplace / Upstash integration prefixes (e.g. CODETRANSIT_KV_REST_API_URL)
+  for (const [envKey, envVal] of Object.entries(process.env)) {
+    if (!envVal || !envKey.endsWith('_REST_API_URL')) continue;
+    const prefix = envKey.slice(0, -'_REST_API_URL'.length);
+    const matchingToken = process.env[`${prefix}_REST_API_TOKEN`]?.trim();
+    if (envVal.trim() && matchingToken) {
+      return { url: envVal.trim(), token: matchingToken };
+    }
+  }
+  return {};
+}
+
 function redisStore(url: string | undefined, token: string | undefined): TransitStore {
   const validatedUrl = validateRedisUrl(url);
 
@@ -204,6 +229,7 @@ function redisStore(url: string | undefined, token: string | undefined): Transit
   const workspaceKey = (owner: string) => `${prefix}:workspaces:${owner}`;
 
   return {
+    backend: 'redis',
     async ready() {
       await command('PING');
     },
@@ -259,7 +285,6 @@ function redisStore(url: string | undefined, token: string | undefined): Transit
 }
 
 export function createTransitStore(useHostedStorage = false): TransitStore {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+  const { url, token } = discoverRedisRestCredentials();
   return useHostedStorage || url || token ? redisStore(url, token) : fileStore();
 }

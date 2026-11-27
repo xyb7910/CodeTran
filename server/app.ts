@@ -69,7 +69,14 @@ export function createApiApp({ hosted = false } = {}) {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  app.use(express.json({ limit: '2.5mb' }));
+  const jsonParser = express.json({ limit: '2.5mb' });
+  app.use((req, res, next) => {
+    if (req.readableEnded && req.body !== undefined) {
+      next();
+      return;
+    }
+    jsonParser(req, res, next);
+  });
 
   const store = createTransitStore(hosted);
   const storageRoute =
@@ -295,7 +302,7 @@ export function createApiApp({ hosted = false } = {}) {
     '/api/transit/status',
     storageRoute(async (_req, res) => {
       await store.ready();
-      res.json({ ok: true });
+      res.json({ ok: true, backend: store.backend });
     })
   );
 

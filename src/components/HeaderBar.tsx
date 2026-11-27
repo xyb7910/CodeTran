@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, KeyRound, Share2 } from 'lucide-react';
+import { BookOpen, Code2, GitBranch, KeyRound, Repeat2, Share2 } from 'lucide-react';
 import { Locale } from '../types/workspace';
 import { StudioMode } from '../types/algorithmStudio';
 import { getTranslations } from '../constants/i18n';
@@ -8,6 +8,7 @@ import { BrandLogo } from './BrandLogo';
 interface HeaderBarProps {
   locale: Locale;
   studioMode: StudioMode;
+  isFlipping?: boolean;
   hasAiKey: boolean;
   keyCount?: number;
   onSwitchStudio: (mode: StudioMode) => void;
@@ -20,6 +21,7 @@ interface HeaderBarProps {
 export const HeaderBar: React.FC<HeaderBarProps> = ({
   locale,
   studioMode,
+  isFlipping = false,
   hasAiKey,
   keyCount = 0,
   onSwitchStudio,
@@ -29,11 +31,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onOpenExport,
 }) => {
   const t = getTranslations(locale);
-
-  const studios: { id: StudioMode; label: string }[] = [
-    { id: 'code', label: t.navCanvas },
-    { id: 'algorithm', label: t.navAlgoStudio },
-  ];
+  const zh = locale === 'zh-CN';
+  const nextMode: StudioMode = studioMode === 'code' ? 'algorithm' : 'code';
+  const nextLabel = nextMode === 'algorithm' ? t.navAlgoStudio : t.navCanvas;
+  const currentLabel = studioMode === 'algorithm' ? t.navAlgoStudio : t.navCanvas;
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B0E14]/95 backdrop-blur-md">
@@ -48,26 +49,51 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <span>{t.brand}</span>
         </button>
 
-        {/* Zone 2: Consolidated Dual-Studio Navigation */}
-        <nav data-tour="studio-switcher" className="flex items-center gap-6 text-sm font-medium">
-          {studios.map((st) => {
-            const isActive = studioMode === st.id;
-            return (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => onSwitchStudio(st.id)}
-                className={`whitespace-nowrap shrink-0 py-1 transition-colors cursor-pointer border-b-2 focus-visible:outline-none ${
-                  isActive
-                    ? 'border-blue-600 text-slate-950 dark:border-blue-400 dark:text-white'
-                    : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-                }`}
+        {/* Zone 2: Single Active Studio Flip-Card Switcher */}
+        <div className="flex items-center justify-center">
+          <button
+            data-tour="studio-switcher"
+            type="button"
+            disabled={isFlipping}
+            onClick={() => onSwitchStudio(nextMode)}
+            aria-label={
+              zh
+                ? `当前模式：${currentLabel}，点击翻转切换至 ${nextLabel}`
+                : `Current studio: ${currentLabel}. Click to flip to ${nextLabel}`
+            }
+            title={zh ? `点击翻转卡片切换至 ${nextLabel}` : `Flip card to ${nextLabel}`}
+            className="group studio-flip-btn-scene w-[184px] h-9 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-lg"
+          >
+            <span
+              data-flipped={studioMode === 'algorithm'}
+              className="studio-flip-btn-card relative block w-full h-full"
+            >
+              {/* Front Face: Code Studio */}
+              <span
+                aria-hidden={studioMode !== 'code'}
+                className="studio-flip-btn-face absolute inset-0 flex items-center justify-between gap-2 px-3 rounded-lg border border-slate-200 dark:border-white/15 bg-slate-100/80 dark:bg-white/5 group-hover:border-blue-500/50 group-hover:bg-slate-200/70 dark:group-hover:bg-white/10 text-xs font-semibold text-slate-900 dark:text-white transition-colors whitespace-nowrap"
               >
-                {st.label}
-              </button>
-            );
-          })}
-        </nav>
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <Code2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="truncate">{t.navCanvas}</span>
+                </span>
+                <Repeat2 className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-500 transition-transform duration-200 group-hover:rotate-180 shrink-0" />
+              </span>
+
+              {/* Back Face: Algorithm Studio */}
+              <span
+                aria-hidden={studioMode !== 'algorithm'}
+                className="studio-flip-btn-face studio-flip-btn-face-back absolute inset-0 flex items-center justify-between gap-2 px-3 rounded-lg border border-blue-500/35 bg-blue-600/10 dark:bg-blue-500/15 group-hover:border-blue-500/60 group-hover:bg-blue-600/15 dark:group-hover:bg-blue-500/20 text-xs font-semibold text-slate-900 dark:text-white transition-colors whitespace-nowrap"
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <GitBranch className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="truncate">{t.navAlgoStudio}</span>
+                </span>
+                <Repeat2 className="w-3.5 h-3.5 text-blue-500/70 group-hover:text-blue-400 transition-transform duration-200 group-hover:rotate-180 shrink-0" />
+              </span>
+            </span>
+          </button>
+        </div>
 
         {/* Zone 3: Key Setup, Guide, Transit & Primary Export CTA */}
         <div className="flex items-center gap-2.5 shrink-0">

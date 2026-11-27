@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DndContext,
   closestCenter,
@@ -70,6 +70,8 @@ import { TransitModal } from './components/TransitModal';
 import { RepositoryModal } from './components/RepositoryModal';
 import { GuideModal, hasDismissedTour } from './components/GuideModal';
 import { ApiKeyModal } from './components/ApiKeyModal';
+import { SiteFooter, LegalTab } from './components/SiteFooter';
+import { LegalModal } from './components/LegalModal';
 import { AlgorithmStudio } from './components/studio/AlgorithmStudio';
 import { SceneSchema, StudioMode } from './types/algorithmStudio';
 import { UserAIConfigStore } from './types/aiConfig';
@@ -89,6 +91,9 @@ export default function App() {
   const [hydrated, setHydrated] = useState(false);
 
   const [studioMode, setStudioMode] = useState<StudioMode>('code');
+  const [flipPhase, setFlipPhase] = useState<'idle' | 'out' | 'in'>('idle');
+  const [flipDirection, setFlipDirection] = useState<'forward' | 'backward'>('forward');
+  const flipTimersRef = useRef<number[]>([]);
   const [studioExportSignal, setStudioExportSignal] = useState(0);
   const [transitAlgoScene, setTransitAlgoScene] = useState<SceneSchema | null>(null);
   const [externalStudioScene, setExternalStudioScene] = useState<SceneSchema | null>(null);
@@ -99,8 +104,10 @@ export default function App() {
   const [showGuideModal, setShowGuideModal] = useState(() => !hasDismissedTour());
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
   const [aiStore, setAiStore] = useState<UserAIConfigStore>(() => loadSessionAiConfig());
   const [initialPickupCode, setInitialPickupCode] = useState('');
+  const [initialDirectToken, setInitialDirectToken] = useState('');
   const [readOnlyMode, setReadOnlyMode] = useState(false);
 
   const [repoEntries, setRepoEntries] = useState<RepositoryEntry[]>([]);
@@ -138,8 +145,13 @@ export default function App() {
       setHydrated(true);
 
       const params = new URLSearchParams(window.location.search);
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const directTokenParam = params.get('t') || hashParams.get('t');
       const codeParam = params.get('code') || params.get('transit');
-      if (codeParam && /^\d{6}$/.test(codeParam.trim())) {
+      if (directTokenParam && directTokenParam.trim()) {
+        setInitialDirectToken(directTokenParam.trim());
+        setShowTransitModal(true);
+      } else if (codeParam && /^\d{6}$/.test(codeParam.trim())) {
         setInitialPickupCode(codeParam.trim());
         setShowTransitModal(true);
       }
@@ -220,10 +232,49 @@ export default function App() {
     });
   };
 
-  const handleSwitchStudio = (mode: StudioMode) => {
-    setStudioMode(mode);
-    setShowTemplatesBar(false);
-  };
+  useEffect(() => {
+    return () => {
+      flipTimersRef.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  const handleSwitchStudio = useCallback(
+    (mode: StudioMode) => {
+      if (mode === studioMode) {
+        setShowTemplatesBar(false);
+        return;
+      }
+      flipTimersRef.current.forEach((id) => window.clearTimeout(id));
+      flipTimersRef.current = [];
+
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduceMotion) {
+        setStudioMode(mode);
+        setShowTemplatesBar(false);
+        setFlipPhase('idle');
+        return;
+      }
+
+      const dir = mode === 'algorithm' ? 'forward' : 'backward';
+      setFlipDirection(dir);
+      setFlipPhase('out');
+
+      const tMid = window.setTimeout(() => {
+        setStudioMode(mode);
+        setShowTemplatesBar(false);
+        setFlipPhase('in');
+      }, 180);
+
+      const tDone = window.setTimeout(() => {
+        setFlipPhase('idle');
+      }, 420);
+
+      flipTimersRef.current = [tMid, tDone];
+    },
+    [studioMode]
+  );
 
   const handleUpdateStyle = (patch: Partial<CanvasStyleConfig>) => {
     setWorkspace((prev) => ({
@@ -471,11 +522,23 @@ export default function App() {
 
   const hasAiKey = hasConfiguredAiKey(aiStore);
 
+  const stageFlipClass =
+    flipPhase === 'out'
+      ? flipDirection === 'forward'
+        ? 'studio-stage-flip-out-forward'
+        : 'studio-stage-flip-out-backward'
+      : flipPhase === 'in'
+        ? flipDirection === 'forward'
+          ? 'studio-stage-flip-in-forward'
+          : 'studio-stage-flip-in-backward'
+        : '';
+
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-[#0B0E14] dark:text-slate-100">
+    <div className="min-h-screen flex flex-col overflow-x-hidden bg-slate-50 text-slate-900 dark:bg-[#0B0E14] dark:text-slate-100">
       <HeaderBar
         locale={locale}
         studioMode={studioMode}
+        isFlipping={flipPhase !== 'idle'}
         hasAiKey={hasAiKey}
         keyCount={aiStore.profiles.length}
         onSwitchStudio={handleSwitchStudio}
@@ -494,7 +557,8 @@ export default function App() {
         }}
       />
 
-      {studioMode === 'algorithm' ? (
+      <div className={`flex-1 flex flex-col min-w-0 ${stageFlipClass}`}>
+        {studioMode === 'algorithm' ? (
         <AlgorithmStudio
           locale={locale}
           authorName={workspace.authorData.name || 'Yanpb'}
@@ -695,13 +759,11 @@ export default function App() {
               </DndContext>
             </div>
           </main>
-
-          {/* Quiet Attribution Footer */}
-          <footer className="border-t border-slate-200 dark:border-white/10 py-4 px-6 text-center text-xs text-slate-500 dark:text-slate-400">
-            Yanpb
-          </footer>
         </>
       )}
+      </div>
+
+      <SiteFooter locale={locale} onOpenLegal={(tab) => setLegalModalTab(tab)} />
 
       {/* Modals */}
       {showExportModal && (
@@ -719,6 +781,7 @@ export default function App() {
           algoScene={transitAlgoScene}
           locale={locale}
           initialPickupCode={initialPickupCode}
+          initialDirectToken={initialDirectToken}
           initialSyncKey={syncKey}
           onUpdateSyncKey={setSyncKey}
           onLoadCodeOnly={(codeText, lang) => {
@@ -753,6 +816,7 @@ export default function App() {
             setShowTransitModal(false);
             setTransitAlgoScene(null);
             setInitialPickupCode('');
+            setInitialDirectToken('');
           }}
         />
       )}
@@ -864,6 +928,14 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {legalModalTab && (
+        <LegalModal
+          locale={locale}
+          initialTab={legalModalTab}
+          onClose={() => setLegalModalTab(null)}
+        />
       )}
 
       {toast && (

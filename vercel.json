@@ -1,6 +1,6 @@
 {
   "framework": "vite",
   "rewrites": [
-    { "source": "/api/:__ct_path((?!handler$).+)", "destination": "/api/handler?__ct_path=:__ct_path" }
+    { "source": "/api/(.*)", "destination": "/api/handler?__ct_path=$1" }
   ]
 }
