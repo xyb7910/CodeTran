@@ -258,6 +258,8 @@ export const IdeCodeEditor: React.FC<IdeCodeEditorProps> = ({
       {
         '&': {
           height: '100%',
+          minHeight: '0',
+          maxHeight: '100%',
           fontSize: `${settings.fontSize}px`,
           backgroundColor: settings.customBgColor || theme.background,
           color: theme.foreground,
@@ -641,12 +643,12 @@ export const IdeCodeEditor: React.FC<IdeCodeEditorProps> = ({
 
   return (
     <div className="relative flex-1 flex min-h-0 overflow-hidden">
-      <div ref={hostRef} className="flex-1 min-w-0 h-full overflow-hidden" />
+      <div ref={hostRef} className="flex-1 min-w-0 min-h-0 h-full overflow-hidden" />
       {settings.minimap && (
         <div
           ref={minimapRef}
           aria-label="Code Minimap"
-          className="hidden xl:flex flex-col w-24 shrink-0 border-l border-slate-200 dark:border-white/10 overflow-hidden select-none py-2 px-1.5 gap-[2px] cursor-pointer"
+          className="hidden xl:flex flex-col w-24 shrink-0 min-h-0 border-l border-slate-200 dark:border-white/10 overflow-hidden select-none py-2 px-1.5 gap-[2px] cursor-pointer"
           style={{ backgroundColor: resolvedTheme.gutterBg }}
         >
           {codeLines.slice(0, 140).map((line, i) => {

@@ -709,8 +709,16 @@ export default function App() {
           : 'studio-stage-flip-in-backward'
         : '';
 
+  const isIdeViewportLocked = studioMode === 'ide' && Boolean(activeIdeProject);
+
   return (
-    <div className="min-h-screen flex flex-col overflow-x-hidden bg-slate-50 text-slate-900 dark:bg-[#0B0E14] dark:text-slate-100">
+    <div
+      className={`${
+        isIdeViewportLocked
+          ? 'h-[100dvh] max-h-[100dvh] overflow-hidden'
+          : 'min-h-screen overflow-x-hidden'
+      } flex flex-col bg-slate-50 text-slate-900 dark:bg-[#0B0E14] dark:text-slate-100`}
+    >
       <HeaderBar
         locale={locale}
         themeMode={themeMode}
@@ -727,7 +735,11 @@ export default function App() {
         onOpenExport={() => void handleHeaderExport()}
       />
 
-      <div className={`flex-1 flex flex-col min-w-0 ${stageFlipClass}`}>
+      <div
+        className={`flex-1 flex flex-col min-w-0 min-h-0 ${
+          isIdeViewportLocked ? 'overflow-hidden' : ''
+        } ${stageFlipClass}`}
+      >
         {studioMode === 'algorithm' ? (
         <AlgorithmStudio
           locale={locale}
@@ -1047,7 +1059,9 @@ export default function App() {
       )}
       </div>
 
-      <SiteFooter locale={locale} onOpenLegal={(tab) => setLegalModalTab(tab)} />
+      {!isIdeViewportLocked && (
+        <SiteFooter locale={locale} onOpenLegal={(tab) => setLegalModalTab(tab)} />
+      )}
 
       {/* Modals */}
       {showExportModal && (

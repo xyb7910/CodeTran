@@ -754,10 +754,10 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
   return (
     <div
       ref={rootRef}
-      className="flex-1 flex flex-col w-full bg-slate-50 dark:bg-[#0B0E14] text-slate-900 dark:text-slate-100 min-h-[calc(100vh-7.5rem)]"
+      className="flex-1 flex flex-col w-full h-full min-h-0 overflow-hidden bg-slate-50 dark:bg-[#0B0E14] text-slate-900 dark:text-slate-100"
     >
       {/* 1. Desktop IDE Top Bar */}
-      <div className="px-3 py-2 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#11151E] flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="shrink-0 px-3 py-2 border-b border-slate-200 dark:border-white/10 bg-white dark:bg-[#11151E] flex flex-wrap items-center justify-between gap-2 text-xs">
         {/* Left: Menus + Project + Compiler Selector */}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <div className="hidden md:flex items-center gap-0.5 pr-2 border-r border-slate-200 dark:border-white/10">
@@ -1085,7 +1085,7 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
         {project.layout.showLeft && (
           <>
             <aside
-              style={{ width: `${project.layout.leftWidth}px` }}
+              style={{ width: `${project.layout.leftWidth}px`, maxWidth: '32vw' }}
               className="shrink-0 border-r border-slate-200 dark:border-white/10 bg-white dark:bg-[#11151E] flex flex-col min-h-0 overflow-hidden"
             >
               {project.layout.activeLeft === 'run' ? (
@@ -1382,11 +1382,11 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
         )}
 
         {/* Center: Multi-tab Editor + Split Pane + Bottom Console */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-0">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {!bottomMaximized && (
-            <div className="flex-1 flex flex-col min-h-0">
+            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
               {/* Editor Tab Bar */}
-              <div className="px-2 py-1 border-b border-slate-200 dark:border-white/10 bg-slate-100/70 dark:bg-[#0E121A] flex items-center gap-1 overflow-x-auto text-xs">
+              <div className="shrink-0 px-2 py-1 border-b border-slate-200 dark:border-white/10 bg-slate-100/70 dark:bg-[#0E121A] flex items-center gap-1 overflow-x-auto text-xs">
                 {openTabFiles.map((file) => {
                   const isActive = file.id === activeFile?.id;
                   const dirty = file.savedContent !== undefined && file.savedContent !== file.content;
@@ -1423,9 +1423,9 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
               </div>
 
               {/* Primary & Optional Split Editors */}
-              <div className={`flex-1 flex min-h-0 ${splitFile ? 'divide-x divide-slate-200 dark:divide-white/10' : ''}`}>
+              <div className={`flex-1 flex min-h-0 overflow-hidden ${splitFile ? 'divide-x divide-slate-200 dark:divide-white/10' : ''}`}>
                 {activeFile && (
-                  <div className="flex-1 flex flex-col min-w-0 min-h-0">
+                  <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
                     <IdeCodeEditor
                       fileId={activeFile.id}
                       filePath={activeFile.path}
@@ -1478,8 +1478,8 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
                 )}
 
                 {splitFile && (
-                  <div className="flex-1 flex flex-col min-w-0 min-h-0">
-                    <div className="px-2.5 py-1 border-b border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.02] flex items-center justify-between text-[11px]">
+                  <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+                    <div className="shrink-0 px-2.5 py-1 border-b border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.02] flex items-center justify-between text-[11px]">
                       <select
                         value={splitFile.id}
                         onChange={(e) =>
@@ -1503,7 +1503,7 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <div className="flex-1 min-h-0">
+                    <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
                       <IdeCodeEditor
                         fileId={`split-${splitFile.id}`}
                         filePath={splitFile.path}
@@ -1541,8 +1541,14 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
                 />
               )}
               <div
-                style={{ height: bottomMaximized ? '100%' : `${project.layout.bottomHeight}px` }}
-                className="shrink-0 flex flex-col min-h-0 bg-white dark:bg-[#11151E]"
+                style={
+                  bottomMaximized
+                    ? undefined
+                    : { height: `${project.layout.bottomHeight}px`, maxHeight: '45vh' }
+                }
+                className={`${
+                  bottomMaximized ? 'flex-1' : 'shrink-0'
+                } flex flex-col min-h-0 overflow-hidden bg-white dark:bg-[#11151E]`}
               >
                 <IdeBottomConsole
                   zh={zh}
@@ -1578,8 +1584,8 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
               className="w-1 cursor-col-resize hover:bg-blue-500/40 transition-colors shrink-0"
             />
             <aside
-              style={{ width: `${project.layout.rightWidth}px` }}
-              className="shrink-0 flex flex-col min-h-0 bg-white dark:bg-[#11151E]"
+              style={{ width: `${project.layout.rightWidth}px`, maxWidth: '34vw' }}
+              className="shrink-0 flex flex-col min-h-0 overflow-hidden bg-white dark:bg-[#11151E]"
             >
               <IdeRightPanel
                 zh={zh}
@@ -1637,7 +1643,7 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
       </div>
 
       {/* 3. Desktop IDE Status Bar */}
-      <footer className="px-3 py-1 border-t border-slate-200 dark:border-white/10 bg-white dark:bg-[#0E121A] flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+      <footer className="shrink-0 px-3 py-1 border-t border-slate-200 dark:border-white/10 bg-white dark:bg-[#0E121A] flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono text-slate-600 dark:text-slate-300">
         <div className="flex flex-wrap items-center gap-3">
           <span className="flex items-center gap-1 font-semibold text-blue-600 dark:text-blue-400">
             <Server className="w-3 h-3" />

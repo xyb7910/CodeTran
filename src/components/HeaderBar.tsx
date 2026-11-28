@@ -119,7 +119,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const activeStudio = studioMeta.find((s) => s.mode === studioMode) || studioMeta[0];
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B0E14]/95 backdrop-blur-md">
+    <header className="sticky top-0 z-30 shrink-0 border-b border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0B0E14]/95 backdrop-blur-md">
       <div className="max-w-[1440px] mx-auto px-6 h-14 flex items-center justify-between gap-6">
         {/* Zone 1: Brand Icon + Wordmark */}
         <button
