@@ -253,14 +253,14 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                   value={dsl.output.expression}
                   onChange={(e) => setDsl((p) => ({ ...p, output: { ...p.output, expression: e.target.value } }))}
                   placeholder="输出表达式 (如 ans)"
-                  className="rounded border border-white/15 bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
+                  className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
                 />
                 <input
                   type="text"
                   value={dsl.input.expectedOutput || ''}
                   onChange={(e) => setDsl((p) => ({ ...p, input: { ...p.input, expectedOutput: e.target.value } }))}
                   placeholder="期望结果 (如 28)"
-                  className="rounded border border-white/15 bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
+                  className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
                 />
               </div>
             </div>
@@ -269,7 +269,7 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
           {/* Center: Visual Rule & Flowchart Operation Sequence */}
           <div className="col-span-5 border-r border-slate-200 dark:border-white/10 p-3 overflow-y-auto space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold text-slate-300">
+              <span className="font-semibold text-slate-800 dark:text-slate-300">
                 {zh ? `算法规则流程节点 (${dsl.operations.length})` : 'Operation Flow'}
               </span>
               <div className="flex flex-wrap gap-1">
@@ -278,7 +278,7 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                     key={kind}
                     type="button"
                     onClick={() => addOperationNode(kind)}
-                    className="px-2 py-0.5 rounded bg-blue-600/20 hover:bg-blue-600/35 text-blue-300 border border-blue-500/30 text-[10px] flex items-center gap-0.5 cursor-pointer"
+                    className="px-2 py-0.5 rounded bg-blue-600/15 dark:bg-blue-600/20 hover:bg-blue-600/25 dark:hover:bg-blue-600/35 text-blue-700 dark:text-blue-300 border border-blue-500/30 text-[10px] flex items-center gap-0.5 cursor-pointer"
                   >
                     <Plus className="w-2.5 h-2.5" /> {kind}
                   </button>
@@ -287,12 +287,12 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
             </div>
 
             {runError && (
-              <div className="p-2.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-300 font-mono text-[11px]">
+              <div className="p-2.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 font-mono text-[11px]">
                 {runError}
               </div>
             )}
             {lastStats && (
-              <div className="p-2.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[11px]">
+              <div className="p-2.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px]">
                 {lastStats}
               </div>
             )}
@@ -304,14 +304,14 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                   className="p-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-blue-400">
+                    <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
                       #{idx + 1} · {OP_LABELS[op.op] || op.op}
                     </span>
                     <div className="flex items-center gap-1">
-                      <button type="button" onClick={() => moveOp(idx, -1)} className="p-1 hover:bg-white/10 rounded cursor-pointer">
+                      <button type="button" onClick={() => moveOp(idx, -1)} className="p-1 hover:bg-slate-200 dark:hover:bg-white/10 rounded cursor-pointer">
                         <ArrowUp className="w-3 h-3" />
                       </button>
-                      <button type="button" onClick={() => moveOp(idx, 1)} className="p-1 hover:bg-white/10 rounded cursor-pointer">
+                      <button type="button" onClick={() => moveOp(idx, 1)} className="p-1 hover:bg-slate-200 dark:hover:bg-white/10 rounded cursor-pointer">
                         <ArrowDown className="w-3 h-3" />
                       </button>
                       <button
@@ -322,7 +322,7 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                             operations: p.operations.filter((_, i) => i !== idx),
                           }))
                         }
-                        className="p-1 text-rose-400 hover:bg-rose-500/15 rounded cursor-pointer"
+                        className="p-1 text-rose-500 dark:text-rose-400 hover:bg-rose-500/15 rounded cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -342,7 +342,7 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                           }))
                         }
                         placeholder="变量"
-                        className="rounded border border-white/15 bg-black/30 px-2 py-1"
+                        className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-black/30 px-2 py-1"
                       />
                       <input
                         value={op.expr}
@@ -355,7 +355,7 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                           }))
                         }
                         placeholder="表达式"
-                        className="col-span-2 rounded border border-white/15 bg-black/30 px-2 py-1"
+                        className="col-span-2 rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-black/30 px-2 py-1"
                       />
                     </div>
                   )}
@@ -373,7 +373,7 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                           }))
                         }
                         placeholder="标题表达式"
-                        className="w-full rounded border border-white/15 bg-black/30 px-2 py-1"
+                        className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-black/30 px-2 py-1"
                       />
                       <input
                         value={op.explanationExpr}
@@ -386,13 +386,13 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                           }))
                         }
                         placeholder="讲解表达式"
-                        className="w-full rounded border border-white/15 bg-black/30 px-2 py-1"
+                        className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-black/30 px-2 py-1"
                       />
                     </div>
                   )}
 
                   {(op.op === 'for' || op.op === 'matrixSet' || op.op === 'arraySet') && (
-                    <div className="text-[10px] font-mono text-slate-400 break-all">
+                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 break-all">
                       {JSON.stringify(op)}
                     </div>
                   )}
@@ -405,15 +405,15 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
           <div className="col-span-4 p-3 overflow-y-auto space-y-4">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-300">
+                <span className="font-semibold text-slate-800 dark:text-slate-300">
                   {zh ? '输入参数 (Input Fields)' : 'Inputs'}
                 </span>
               </div>
               {dsl.input.fields.map((f, idx) => (
-                <div key={f.name} className="p-2 rounded border border-white/10 bg-[#0B0E14] space-y-1 font-mono text-[11px]">
+                <div key={f.name} className="p-2 rounded border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] space-y-1 font-mono text-[11px]">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-emerald-400">{f.name}</span>
-                    <span className="text-[10px] text-slate-400">{f.type}</span>
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400">{f.name}</span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">{f.type}</span>
                   </div>
                   <input
                     value={JSON.stringify(f.defaultValue)}
@@ -433,7 +433,7 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                         // wait for valid JSON
                       }
                     }}
-                    className="w-full rounded border border-white/15 bg-black/40 px-2 py-1"
+                    className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-black/40 px-2 py-1"
                   />
                 </div>
               ))}
@@ -441,7 +441,7 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-300">
+                <span className="font-semibold text-slate-800 dark:text-slate-300">
                   {zh ? `智能语义组件 (${dsl.components.length})` : 'Semantic Components'}
                 </span>
                 <select
@@ -468,7 +468,7 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                     e.target.value = '';
                   }}
                   defaultValue=""
-                  className="rounded border border-white/15 bg-[#0B0E14] px-2 py-1 text-[11px]"
+                  className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 text-[11px]"
                 >
                   <option value="">+ 添加智能组件</option>
                   {Object.values(SEMANTIC_COMPONENT_REGISTRY).map((s) => (
@@ -482,11 +482,11 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                 {dsl.components.map((c) => (
                   <div
                     key={c.id}
-                    className="px-2.5 py-1.5 rounded border border-white/10 bg-[#0B0E14] flex items-center justify-between"
+                    className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] flex items-center justify-between"
                   >
                     <div>
                       <div className="font-semibold">{c.name}</div>
-                      <div className="text-[10px] font-mono text-slate-400">
+                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
                         {c.semanticType} ({c.id})
                       </div>
                     </div>
@@ -498,7 +498,7 @@ export const AlgorithmBuilderModal: React.FC<AlgorithmBuilderModalProps> = ({
                           components: p.components.filter((x) => x.id !== c.id),
                         }))
                       }
-                      className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                      className="text-rose-500 dark:text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

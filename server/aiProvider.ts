@@ -78,6 +78,21 @@ export interface AIPatchSceneRequest {
   };
 }
 
+export interface AIIdeAssistRequest {
+  task: 'explain' | 'diagnose' | 'refactor' | 'generate_brute' | 'generate_gen' | 'fix_diff';
+  assistLevel: 1 | 2 | 3 | 4 | 5;
+  language: string;
+  code: string;
+  selectedCode?: string;
+  problemStatement?: string;
+  diagnosticsText?: string;
+  stderrText?: string;
+  failingInput?: string;
+  expectedOutput?: string;
+  actualOutput?: string;
+  customPrompt?: string;
+}
+
 export interface AIProviderStatus {
   requiresFrontendKey: boolean;
   supportedProviders: SupportedAIProvider[];
@@ -90,6 +105,7 @@ export interface AIProvider {
   generatePlan(cfg: UserRuntimeAIConfig, req: AIPlanRequest): Promise<unknown>;
   generateSceneDsl(cfg: UserRuntimeAIConfig, req: AIGenerateSceneRequest): Promise<unknown>;
   generateScenePatch(cfg: UserRuntimeAIConfig, req: AIPatchSceneRequest): Promise<unknown>;
+  generateIdeAssist(cfg: UserRuntimeAIConfig, req: AIIdeAssistRequest): Promise<unknown>;
 }
 
 export class MissingApiKeyError extends Error {
@@ -569,6 +585,70 @@ export class DynamicUserKeyAIProvider implements AIProvider {
         };
       }),
     };
+  }
+
+  async generateIdeAssist(cfg: UserRuntimeAIConfig, req: AIIdeAssistRequest): Promise<unknown> {
+    const apiKey = this.requireKey(cfg);
+    const levelNames: Record<number, string> = {
+      1: '仅提供思考方向（不给代码）',
+      2: '给出算法思路提示（不给完整代码）',
+      3: '给出状态设计与关键转移说明',
+      4: '给出关键代码实现片段提示',
+      5: '给出完整修复/参考代码与解析',
+    };
+
+    const promptText = [
+      `任务类型: ${req.task}`,
+      `辅助分级 (${req.assistLevel}/5): ${levelNames[req.assistLevel] || levelNames[5]}`,
+      `编程语言: ${req.language}`,
+      req.problemStatement ? `题目背景:\n${req.problemStatement}` : '',
+      req.selectedCode ? `选中代码片段:\n${req.selectedCode}` : '',
+      `当前完整代码:\n${req.code}`,
+      req.diagnosticsText ? `编译器诊断信息:\n${req.diagnosticsText}` : '',
+      req.stderrText ? `运行错误输出:\n${req.stderrText}` : '',
+      req.failingInput ? `失败/反例输入:\n${req.failingInput}` : '',
+      req.expectedOutput ? `期望输出:\n${req.expectedOutput}` : '',
+      req.actualOutput ? `实际输出:\n${req.actualOutput}` : '',
+      req.customPrompt ? `补充说明:\n${req.customPrompt}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const systemInstruction =
+      '你是算法竞赛 IDE 与调试助手。请严格遵循辅助分级要求回答，返回严格 JSON 对象：{ "summary": string, "algorithm": string, "complexity": string, "analysisMarkdown": string, "edgeCases": string[], "suggestedCode": string | null }。只有当辅助分级允许代码或任务为 generate_brute / generate_gen / fix_diff 时才填写 suggestedCode（完整可替换源码），否则 suggestedCode 设为 null。';
+
+    if (cfg.provider === 'anthropic') {
+      return callAnthropicJson(cfg, systemInstruction, promptText);
+    }
+    if (cfg.provider !== 'gemini') {
+      return callOpenAICompatibleJson(cfg, systemInstruction, promptText);
+    }
+
+    const model = (cfg.model || '').trim() || PROVIDER_DEFAULTS.gemini.defaultModel;
+    const ai = this.getGeminiClient(apiKey);
+    const response = await ai.models.generateContent({
+      model,
+      contents: promptText,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            summary: { type: Type.STRING },
+            algorithm: { type: Type.STRING },
+            complexity: { type: Type.STRING },
+            analysisMarkdown: { type: Type.STRING },
+            edgeCases: { type: Type.ARRAY, items: { type: Type.STRING } },
+            suggestedCode: { type: Type.STRING, nullable: true },
+          },
+          required: ['summary', 'algorithm', 'complexity', 'analysisMarkdown', 'edgeCases'],
+        },
+      },
+    });
+    const text = response.text;
+    if (!text) throw new Error('AI 未返回有效编程辅助结果');
+    return JSON.parse(stripJsonCodeFences(text));
   }
 }
 

@@ -73,7 +73,27 @@ import { ApiKeyModal } from './components/ApiKeyModal';
 import { SiteFooter, LegalTab } from './components/SiteFooter';
 import { LegalModal } from './components/LegalModal';
 import { AlgorithmStudio } from './components/studio/AlgorithmStudio';
+import { IdeStudio } from './components/studio/IdeStudio';
+import { DebugStudio } from './components/studio/DebugStudio';
 import { SceneSchema, StudioMode } from './types/algorithmStudio';
+import {
+  DebugWorkspaceTab,
+  ExecCapabilities,
+  IdeProject,
+} from './types/ideDebug';
+import {
+  createDefaultIdeProject,
+  deleteIdeProjectFromDb,
+  formatWorkspaceProblemMarkdown,
+  getIdeFileExtension,
+  loadAllIdeProjects,
+  normalizeIdeLanguage,
+  saveIdeProject,
+  setActiveIdeProjectId as persistActiveIdeProjectId,
+  toWorkspaceProgrammingLanguage,
+} from './utils/ideProjectStorage';
+import { exportProjectToZipBlob } from './utils/ideZip';
+import { probeExecutionCapabilities } from './utils/executionService';
 import { UserAIConfigStore } from './types/aiConfig';
 import {
   clearSessionAiConfig,
@@ -97,6 +117,12 @@ export default function App() {
   const [studioExportSignal, setStudioExportSignal] = useState(0);
   const [transitAlgoScene, setTransitAlgoScene] = useState<SceneSchema | null>(null);
   const [externalStudioScene, setExternalStudioScene] = useState<SceneSchema | null>(null);
+  const [ideProjects, setIdeProjects] = useState<IdeProject[]>(() => [
+    createDefaultIdeProject(createDefaultWorkspace()),
+  ]);
+  const [activeIdeProjectId, setActiveIdeProjectId] = useState<string>('');
+  const [debugInitialTab, setDebugInitialTab] = useState<DebugWorkspaceTab>('debugger');
+  const [execCapabilities, setExecCapabilities] = useState<ExecCapabilities | null>(null);
   const [showTemplatesBar, setShowTemplatesBar] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showTransitModal, setShowTransitModal] = useState(false);
@@ -123,16 +149,18 @@ export default function App() {
     }, 2400);
   }, []);
 
-  // Hydrate IndexedDB & query URL pickup code
+  // Hydrate IndexedDB, IDE projects, capabilities & query URL pickup code
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [prefs, draft, repo, snaps] = await Promise.all([
+      const [prefs, draft, repo, snaps, caps] = await Promise.all([
         loadPreferences(),
         loadActiveWorkspace(),
         loadRepositoryEntries(),
         loadSnapshots(),
+        probeExecutionCapabilities(),
       ]);
+      const ideBundle = await loadAllIdeProjects(draft || undefined);
       if (!mounted) return;
       setLocale(prefs.locale);
       setThemeMode(prefs.themeMode);
@@ -140,6 +168,9 @@ export default function App() {
       if (draft) {
         setWorkspace(draft);
       }
+      setIdeProjects(ideBundle.projects);
+      setActiveIdeProjectId(ideBundle.activeProjectId || ideBundle.projects[0]?.id || '');
+      setExecCapabilities(caps);
       setRepoEntries(repo);
       setSnapshots(snaps);
       setHydrated(true);
@@ -178,6 +209,9 @@ export default function App() {
     void savePreferences({ locale, themeMode, syncKey });
   }, [locale, themeMode, syncKey, hydrated]);
 
+  const activeIdeProject =
+    ideProjects.find((p) => p.id === activeIdeProjectId) || ideProjects[0];
+
   // Auto-save active workspace draft
   useEffect(() => {
     if (!hydrated || readOnlyMode) return;
@@ -187,6 +221,148 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [workspace, hydrated, readOnlyMode]);
 
+  // Auto-save active IDE project
+  useEffect(() => {
+    if (!hydrated || !activeIdeProject) return;
+    const timer = setTimeout(() => {
+      void saveIdeProject(activeIdeProject);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [activeIdeProject, hydrated]);
+
+  const handleUpdateActiveIdeProject = useCallback(
+    (updater: (prev: IdeProject) => IdeProject) => {
+      setIdeProjects((prevList) =>
+        prevList.map((proj) => (proj.id === (activeIdeProjectId || prevList[0]?.id) ? updater(proj) : proj))
+      );
+    },
+    [activeIdeProjectId]
+  );
+
+  const syncWorkspaceToActiveIdeProject = useCallback(
+    (ws: WorkspaceDocument) => {
+      const lang = normalizeIdeLanguage(ws.codeData.language);
+      const nextFileName = ws.codeData.fileName || `main.${getIdeFileExtension(lang)}`;
+      handleUpdateActiveIdeProject((prev) => ({
+        ...prev,
+        updatedAt: Date.now(),
+        problemMarkdown: formatWorkspaceProblemMarkdown(ws) || prev.problemMarkdown,
+        stdinText: ws.samplesData.cases[0]?.input || prev.stdinText,
+        compilerProfile: { ...prev.compilerProfile, language: lang },
+        files: prev.files.map((f) =>
+          f.role === 'main' || f.id === prev.activeFileId
+            ? { ...f, language: lang, path: nextFileName, name: nextFileName, content: ws.codeData.code }
+            : f
+        ),
+        testCases:
+          ws.samplesData.cases.length > 0
+            ? ws.samplesData.cases.map((c, idx) => ({
+                id: c.id || `tc-${idx}`,
+                name: c.name || `Sample #${idx + 1}`,
+                subtask: 'Subtask 1',
+                score: Math.round(100 / ws.samplesData.cases.length),
+                tags: [c.type || 'sample'],
+                input: c.input,
+                expectedOutput: c.expectedOutput,
+                actualOutput: c.actualOutput || '',
+                stderr: '',
+                status: 'Pending',
+                durationMs: 0,
+                memoryKb: 0,
+                diffMode: (ws.samplesData.diffMode || 'token') as 'line' | 'char' | 'token' | 'float',
+                epsilon: ws.samplesData.floatEpsilon || 1e-6,
+              }))
+            : prev.testCases,
+      }));
+    },
+    [handleUpdateActiveIdeProject]
+  );
+
+  const handleHeaderExport = useCallback(async () => {
+    if (studioMode === 'algorithm') {
+      setStudioExportSignal((c) => c + 1);
+      return;
+    }
+    if (studioMode === 'ide' && activeIdeProject) {
+      try {
+        const blob = await exportProjectToZipBlob(activeIdeProject);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${activeIdeProject.name || 'codetransit-project'}.zip`;
+        a.click();
+        URL.revokeObjectURL(url);
+        notify(locale === 'zh-CN' ? '已导出 IDE 工程 ZIP 包' : 'Exported IDE project ZIP');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'ZIP export failed');
+      }
+      return;
+    }
+    if (studioMode === 'debug' && activeIdeProject) {
+      const activeFile =
+        activeIdeProject.files.find((f) => f.id === activeIdeProject.activeFileId) ||
+        activeIdeProject.files.find((f) => f.role === 'main') ||
+        activeIdeProject.files[0];
+      const report = {
+        exportedAt: new Date().toISOString(),
+        projectName: activeIdeProject.name,
+        compilerProfile: activeIdeProject.compilerProfile,
+        activeFile: activeFile
+          ? { path: activeFile.path, language: activeFile.language, content: activeFile.content }
+          : null,
+        breakpoints: activeIdeProject.breakpoints,
+        watches: activeIdeProject.watches,
+        counterexamples: activeIdeProject.counterexamples,
+        testCases: activeIdeProject.testCases.map((tc) => ({
+          name: tc.name,
+          status: tc.status,
+          durationMs: tc.durationMs,
+          memoryKb: tc.memoryKb,
+        })),
+        recentRuns: activeIdeProject.runHistory.slice(0, 10),
+      };
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${activeIdeProject.name || 'debug'}-report.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      notify(locale === 'zh-CN' ? '已导出调试分析报告 JSON' : 'Exported Debug Report JSON');
+      return;
+    }
+    setShowExportModal(true);
+  }, [studioMode, activeIdeProject, locale, notify]);
+
+  const handleOpenTransitFromHeader = useCallback(() => {
+    setTransitAlgoScene(null);
+    if ((studioMode === 'ide' || studioMode === 'debug') && activeIdeProject) {
+      const activeFile =
+        activeIdeProject.files.find(
+          (f) => f.id === activeIdeProject.activeFileId && f.kind === 'file'
+        ) ||
+        activeIdeProject.files.find((f) => f.role === 'main' && f.kind === 'file') ||
+        activeIdeProject.files.find((f) => f.kind === 'file');
+      if (activeFile) {
+        const wsLang = toWorkspaceProgrammingLanguage(activeFile.language);
+        setWorkspace((prev) => ({
+          ...prev,
+          codeData: {
+            ...prev.codeData,
+            code: activeFile.content,
+            language: wsLang,
+            fileName: activeFile.name,
+          },
+          canvasStyle: {
+            ...prev.canvasStyle,
+            windowTitle: activeFile.name,
+          },
+        }));
+      }
+    }
+    setShowTransitModal(true);
+  }, [studioMode, activeIdeProject]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -194,11 +370,10 @@ export default function App() {
       if (!mod) return;
       if (e.shiftKey && e.key.toLowerCase() === 'e') {
         e.preventDefault();
-        if (studioMode === 'algorithm') setStudioExportSignal((c) => c + 1);
-        else setShowExportModal(true);
+        void handleHeaderExport();
       } else if (e.shiftKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
-        setShowTransitModal(true);
+        handleOpenTransitFromHeader();
       } else if (e.key === '/') {
         e.preventDefault();
         setShowGuideModal((v) => !v);
@@ -257,7 +432,8 @@ export default function App() {
         return;
       }
 
-      const dir = mode === 'algorithm' ? 'forward' : 'backward';
+      const order: StudioMode[] = ['code', 'algorithm', 'ide', 'debug'];
+      const dir = order.indexOf(mode) >= order.indexOf(studioMode) ? 'forward' : 'backward';
       setFlipDirection(dir);
       setFlipPhase('out');
 
@@ -537,24 +713,18 @@ export default function App() {
     <div className="min-h-screen flex flex-col overflow-x-hidden bg-slate-50 text-slate-900 dark:bg-[#0B0E14] dark:text-slate-100">
       <HeaderBar
         locale={locale}
+        themeMode={themeMode}
         studioMode={studioMode}
         isFlipping={flipPhase !== 'idle'}
         hasAiKey={hasAiKey}
         keyCount={aiStore.profiles.length}
+        ideAiDisabled={Boolean(activeIdeProject?.contestConfig.disableAi)}
+        onToggleThemeMode={() => setThemeMode((m) => (m === 'dark' ? 'light' : 'dark'))}
         onSwitchStudio={handleSwitchStudio}
         onOpenApiKey={() => setShowApiKeyModal(true)}
         onOpenGuide={() => setShowGuideModal(true)}
-        onOpenTransit={() => {
-          setTransitAlgoScene(null);
-          setShowTransitModal(true);
-        }}
-        onOpenExport={() => {
-          if (studioMode === 'algorithm') {
-            setStudioExportSignal((c) => c + 1);
-          } else {
-            setShowExportModal(true);
-          }
-        }}
+        onOpenTransit={handleOpenTransitFromHeader}
+        onOpenExport={() => void handleHeaderExport()}
       />
 
       <div className={`flex-1 flex flex-col min-w-0 ${stageFlipClass}`}>
@@ -598,6 +768,120 @@ export default function App() {
           onShareViaTransit={(scene) => {
             setTransitAlgoScene(scene);
             setShowTransitModal(true);
+          }}
+          onNotify={notify}
+        />
+      ) : studioMode === 'ide' && activeIdeProject ? (
+        <IdeStudio
+          locale={locale}
+          themeMode={themeMode}
+          workspace={workspace}
+          projects={ideProjects}
+          project={activeIdeProject}
+          aiStore={aiStore}
+          capabilities={execCapabilities}
+          onRefreshCapabilities={() => {
+            void probeExecutionCapabilities(true).then((caps) => {
+              setExecCapabilities(caps);
+              notify(locale === 'zh-CN' ? '已刷新编译与运行环境状态' : 'Capabilities refreshed');
+            });
+          }}
+          onUpdateProject={handleUpdateActiveIdeProject}
+          onSelectProject={(id) => {
+            setActiveIdeProjectId(id);
+            void persistActiveIdeProjectId(id);
+          }}
+          onCreateProject={() => {
+            const created = createDefaultIdeProject(workspace);
+            setIdeProjects((prev) => [created, ...prev]);
+            setActiveIdeProjectId(created.id);
+            void saveIdeProject(created);
+            void persistActiveIdeProjectId(created.id);
+            notify(locale === 'zh-CN' ? '已创建新工程' : 'Created new project');
+          }}
+          onDuplicateProject={() => {
+            const copy: IdeProject = {
+              ...structuredClone(activeIdeProject),
+              id: `proj-${Date.now()}`,
+              name: `${activeIdeProject.name}-Copy`,
+              updatedAt: Date.now(),
+            };
+            setIdeProjects((prev) => [copy, ...prev]);
+            setActiveIdeProjectId(copy.id);
+            void saveIdeProject(copy);
+            void persistActiveIdeProjectId(copy.id);
+            notify(locale === 'zh-CN' ? '已复制当前工程' : 'Project duplicated');
+          }}
+          onDeleteProject={(id) => {
+            if (ideProjects.length <= 1) return;
+            void deleteIdeProjectFromDb(id);
+            setIdeProjects((prev) => {
+              const next = prev.filter((p) => p.id !== id);
+              if (activeIdeProjectId === id && next[0]) {
+                setActiveIdeProjectId(next[0].id);
+                void persistActiveIdeProjectId(next[0].id);
+              }
+              return next;
+            });
+          }}
+          onSyncCodeToWorkspace={(code, lang, fileName) => {
+            setWorkspace((prev) => ({
+              ...prev,
+              codeData: {
+                ...prev.codeData,
+                code,
+                language: lang,
+                fileName,
+              },
+              canvasStyle: {
+                ...prev.canvasStyle,
+                windowTitle: fileName,
+              },
+            }));
+          }}
+          onSyncSampleActuals={(updates) => {
+            setWorkspace((prev) => ({
+              ...prev,
+              samplesData: {
+                ...prev.samplesData,
+                cases: prev.samplesData.cases.map((c) => {
+                  const found = updates.find((u) => u.sampleId === c.id);
+                  return found ? { ...c, actualOutput: found.actualOutput } : c;
+                }),
+              },
+            }));
+          }}
+          onOpenDebuggerTab={(tab) => {
+            setDebugInitialTab(tab);
+            handleSwitchStudio('debug');
+          }}
+          onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+          onNotify={notify}
+        />
+      ) : studioMode === 'debug' && activeIdeProject ? (
+        <DebugStudio
+          locale={locale}
+          themeMode={themeMode}
+          workspace={workspace}
+          project={activeIdeProject}
+          capabilities={execCapabilities}
+          initialTab={debugInitialTab}
+          onUpdateProject={handleUpdateActiveIdeProject}
+          onOpenInIde={() => handleSwitchStudio('ide')}
+          onSyncCodeToWorkspace={(code, lang, fileName) => {
+            setWorkspace((prev) => ({
+              ...prev,
+              codeData: {
+                ...prev.codeData,
+                code,
+                language: lang,
+                fileName,
+              },
+              canvasStyle: {
+                ...prev.canvasStyle,
+                windowTitle: fileName,
+              },
+            }));
           }}
           onNotify={notify}
         />
@@ -785,19 +1069,32 @@ export default function App() {
           initialSyncKey={syncKey}
           onUpdateSyncKey={setSyncKey}
           onLoadCodeOnly={(codeText, lang) => {
+            const nextLang = (lang as ProgrammingLanguage) || workspace.codeData.language;
             setWorkspace((p) => ({
               ...p,
               codeData: {
                 ...p.codeData,
                 code: codeText,
-                language: (lang as ProgrammingLanguage) || p.codeData.language,
+                language: nextLang,
               },
+            }));
+            const mappedIdeLang = normalizeIdeLanguage(nextLang);
+            handleUpdateActiveIdeProject((prev) => ({
+              ...prev,
+              updatedAt: Date.now(),
+              compilerProfile: { ...prev.compilerProfile, language: mappedIdeLang },
+              files: prev.files.map((f) =>
+                f.role === 'main' || f.id === prev.activeFileId
+                  ? { ...f, language: mappedIdeLang, content: codeText }
+                  : f
+              ),
             }));
             notify(locale === 'zh-CN' ? '已提取源码到当前画布' : 'Source loaded');
           }}
           onLoadWorkspace={(ws, isRO) => {
             setReadOnlyMode(isRO);
             setWorkspace(ws);
+            syncWorkspaceToActiveIdeProject(ws);
             setStudioMode('code');
             notify(locale === 'zh-CN' ? '已提取完整工作区' : 'Workspace loaded');
           }}
@@ -830,6 +1127,7 @@ export default function App() {
           onLoadWorkspace={(ws) => {
             setReadOnlyMode(false);
             setWorkspace(ws);
+            syncWorkspaceToActiveIdeProject(ws);
             notify(locale === 'zh-CN' ? '已载入模板到画布' : 'Loaded to Canvas');
           }}
           onToggleFavorite={(id) => void handleToggleFavorite(id)}
@@ -841,6 +1139,7 @@ export default function App() {
           onRestoreSnapshot={(snap) => {
             setReadOnlyMode(false);
             setWorkspace(snap.workspace);
+            syncWorkspaceToActiveIdeProject(snap.workspace);
             notify(locale === 'zh-CN' ? '已恢复至历史版本' : 'Snapshot restored');
           }}
           onDeleteSnapshot={(id) => {

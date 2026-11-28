@@ -151,20 +151,24 @@ mark.oi-hl-underline {
   text-decoration-thickness: 2px;
 }
 
-/* CodeMirror overrides */
-.cm-editor {
+/* CodeMirror overrides for Carbon code card preview only */
+.carbon-code-preview .cm-editor {
   background: transparent !important;
   outline: none !important;
 }
 
-.cm-editor .cm-scroller {
+.carbon-code-preview .cm-editor .cm-scroller {
   font-family: inherit !important;
   line-height: inherit !important;
 }
 
-.cm-editor .cm-gutters {
+.carbon-code-preview .cm-editor .cm-gutters {
   background: transparent !important;
   border-right: none !important;
+}
+
+.cm-editor {
+  outline: none !important;
 }
 
 /* 3D Card Flip Studio Switcher */

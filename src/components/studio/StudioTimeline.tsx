@@ -126,9 +126,9 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
           <button
             type="button"
             onClick={onInsertKeyframe}
-            className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-white/5 flex items-center gap-1 cursor-pointer"
+            className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 flex items-center gap-1 cursor-pointer"
           >
-            <Plus className="w-3 h-3 text-blue-400" />
+            <Plus className="w-3 h-3 text-blue-500 dark:text-blue-400" />
             <span>{zh ? '插入关键帧' : 'Add Keyframe'}</span>
           </button>
           {cur && (
@@ -136,7 +136,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
               <button
                 type="button"
                 onClick={() => onDuplicateKeyframe(currentIndex)}
-                className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-white/5 flex items-center gap-1 cursor-pointer"
+                className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 flex items-center gap-1 cursor-pointer"
               >
                 <Copy className="w-3 h-3" />
                 <span>{zh ? '复制帧' : 'Duplicate'}</span>
@@ -145,7 +145,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                 type="button"
                 onClick={() => onDeleteKeyframe(currentIndex)}
                 disabled={steps.length <= 1}
-                className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-rose-500/15 text-rose-400 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-rose-500/15 text-rose-600 dark:text-rose-400 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
                 <span>{zh ? '删帧' : 'Delete'}</span>
@@ -154,7 +154,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                 type="button"
                 onClick={() => onBatchSetDuration(cur.durationMs)}
                 title={zh ? '将当前帧时长批量应用到所有步骤' : 'Apply duration to all steps'}
-                className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-white/5 text-[11px] text-slate-300 cursor-pointer"
+                className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer"
               >
                 {zh ? '统一时长' : 'Batch ms'}
               </button>
@@ -176,12 +176,12 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                 onClick={() => onSelectStep(idx)}
                 className={`px-2.5 py-1.5 rounded-md border text-left shrink-0 transition-colors cursor-pointer ${
                   active
-                    ? 'border-blue-500 bg-blue-500/20 text-white'
-                    : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] text-slate-400 hover:text-slate-200'
+                    ? 'border-blue-500 bg-blue-500/15 dark:bg-blue-500/20 text-blue-700 dark:text-white'
+                    : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <div className="flex items-center gap-1.5 font-mono text-[10px] tabular-nums">
-                  <span className="font-bold text-blue-400">#{idx + 1}</span>
+                  <span className="font-bold text-blue-600 dark:text-blue-400">#{idx + 1}</span>
                   <span>{st.durationMs}ms</span>
                 </div>
                 <div className="text-[11px] font-medium max-w-[140px] truncate">{st.title}</div>

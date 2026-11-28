@@ -7,6 +7,7 @@ export interface TransitRecord {
   payload: unknown;
   readOnly: boolean;
   passwordHash: string | null;
+  manageTokenHash?: string | null;
   maxViews: number | null;
   viewsUsed: number;
   burnAfterRead: boolean;
@@ -28,6 +29,7 @@ export interface TransitStore {
   create(record: TransitRecord): Promise<boolean>;
   find(code: string): Promise<TransitRecord | null>;
   consume(record: TransitRecord): Promise<number | null>;
+  revoke(code: string, createdAt: number): Promise<boolean>;
   take(key: string, windowMs: number): Promise<number>;
   reset(key: string): Promise<void>;
   listWorkspaces(owner: string): Promise<CloudWorkspaceRecord[]>;
@@ -108,6 +110,14 @@ function fileStore(): TransitStore {
       save(state);
       return current.viewsUsed;
     },
+    async revoke(code, createdAt) {
+      const state = load();
+      const current = state.transits[code];
+      if (!active(current) || current.createdAt !== createdAt) return false;
+      delete state.transits[code];
+      save(state);
+      return true;
+    },
     async take(key, windowMs) {
       const now = Date.now();
       if (counters.size > 1_000) {
@@ -157,6 +167,15 @@ elseif n == 1 then
   redis.call('PEXPIRE', KEYS[2], ttl)
 end
 return n
+`;
+
+const revokeScript = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local record = cjson.decode(raw)
+if record.createdAt ~= tonumber(ARGV[1]) then return 0 end
+redis.call('DEL', KEYS[1], KEYS[2])
+return 1
 `;
 
 const counterScript = `
@@ -263,6 +282,18 @@ function redisStore(url: string | undefined, token: string | undefined): Transit
         recordKey(record.code),
         viewsKey(record.code),
         record.createdAt
+      );
+    },
+    async revoke(code, createdAt) {
+      return (
+        (await command<number>(
+          'EVAL',
+          revokeScript,
+          2,
+          recordKey(code),
+          viewsKey(code),
+          createdAt
+        )) === 1
       );
     },
     async take(key, windowMs) {

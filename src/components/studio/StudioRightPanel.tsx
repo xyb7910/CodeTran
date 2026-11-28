@@ -277,19 +277,19 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
             {/* Selected SmartConnector Inspector */}
             {selectedConnector && (
               <div className="p-2.5 rounded-lg border border-blue-500/40 bg-blue-500/5 space-y-2">
-                <div className="flex items-center justify-between font-semibold text-blue-300">
+                <div className="flex items-center justify-between font-semibold text-blue-600 dark:text-blue-300">
                   <span>{zh ? '智能连线属性' : 'Smart Connector'}</span>
                   <button
                     type="button"
                     onClick={() => onDeleteConnector(selectedConnector.id)}
-                    className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                    className="text-rose-500 dark:text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-0.5">Routing</label>
+                    <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">Routing</label>
                     <select
                       value={selectedConnector.routing}
                       onChange={(e) =>
@@ -298,7 +298,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                           routing: e.target.value as ConnectorRouting,
                         })
                       }
-                      className="w-full rounded border border-white/15 bg-[#0B0E14] px-1.5 py-1 text-[11px]"
+                      className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-1.5 py-1 text-[11px]"
                     >
                       <option value="straight">直线 Straight</option>
                       <option value="orthogonal">折线 Orthogonal</option>
@@ -306,7 +306,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-0.5">Arrow</label>
+                    <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">Arrow</label>
                     <select
                       value={selectedConnector.arrowKind}
                       onChange={(e) =>
@@ -315,7 +315,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                           arrowKind: e.target.value as SmartConnector['arrowKind'],
                         })
                       }
-                      className="w-full rounded border border-white/15 bg-[#0B0E14] px-1.5 py-1 text-[11px]"
+                      className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-1.5 py-1 text-[11px]"
                     >
                       <option value="single">单向 →</option>
                       <option value="double">双向 ↔</option>
@@ -323,7 +323,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-0.5">From Anchor</label>
+                    <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">From Anchor</label>
                     <select
                       value={selectedConnector.fromAnchor}
                       onChange={(e) =>
@@ -332,7 +332,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                           fromAnchor: e.target.value as ConnectorAnchorSide,
                         })
                       }
-                      className="w-full rounded border border-white/15 bg-[#0B0E14] px-1.5 py-1 text-[11px]"
+                      className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-1.5 py-1 text-[11px]"
                     >
                       {(['auto', 'top', 'right', 'bottom', 'left', 'center'] as const).map((a) => (
                         <option key={a} value={a}>{a}</option>
@@ -340,7 +340,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-0.5">To Anchor</label>
+                    <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">To Anchor</label>
                     <select
                       value={selectedConnector.toAnchor}
                       onChange={(e) =>
@@ -349,7 +349,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                           toAnchor: e.target.value as ConnectorAnchorSide,
                         })
                       }
-                      className="w-full rounded border border-white/15 bg-[#0B0E14] px-1.5 py-1 text-[11px]"
+                      className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-1.5 py-1 text-[11px]"
                     >
                       {(['auto', 'top', 'right', 'bottom', 'left', 'center'] as const).map((a) => (
                         <option key={a} value={a}>{a}</option>
@@ -364,7 +364,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                       onUpdateConnector({ ...selectedConnector, label: e.target.value })
                     }
                     placeholder={zh ? '连线注释标签...' : 'Label...'}
-                    className="flex-1 rounded border border-white/15 bg-[#0B0E14] px-2 py-1 text-[11px]"
+                    className="flex-1 rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 text-[11px]"
                   />
                   <label className="flex items-center gap-1 text-[11px] cursor-pointer">
                     <input
@@ -383,7 +383,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
             {/* Multi-select Batch Editor */}
             {selectedMultiItems.length > 1 && (
               <div className="p-2.5 rounded-lg border border-blue-500/35 bg-blue-500/5 space-y-2.5">
-                <div className="font-semibold text-blue-300">
+                <div className="font-semibold text-blue-600 dark:text-blue-300">
                   {zh ? `批量编辑 (${selectedMultiItems.length} 个已选)` : `Batch Edit (${selectedMultiItems.length})`}
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -398,7 +398,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                         true
                       );
                     }}
-                    className="py-1 rounded border border-white/15 hover:bg-white/10 text-[11px] cursor-pointer"
+                    className="py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 text-[11px] cursor-pointer"
                   >
                     {zh ? '统一等宽' : 'Match Width'}
                   </button>
@@ -413,7 +413,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                         true
                       );
                     }}
-                    className="py-1 rounded border border-white/15 hover:bg-white/10 text-[11px] cursor-pointer"
+                    className="py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 text-[11px] cursor-pointer"
                   >
                     {zh ? '统一等高' : 'Match Height'}
                   </button>
@@ -457,7 +457,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
             {!selectedItem && !selectedConnector && selectedMultiItems.length <= 1 && (
               <div className="space-y-3">
                 <div className="p-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-black/25 space-y-2.5">
-                  <div className="font-semibold text-slate-200">
+                  <div className="font-semibold text-slate-800 dark:text-slate-200">
                     {zh ? '画板自适应模式与预设' : 'Artboard Adaptive Settings'}
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -483,7 +483,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                         className={`py-1.5 rounded border text-[11px] cursor-pointer ${
                           (activeBoard.mode || 'infinite') === m
                             ? 'bg-blue-600 text-white border-blue-600'
-                            : 'border-white/15 text-slate-400'
+                            : 'border-slate-300 dark:border-white/15 text-slate-600 dark:text-slate-400'
                         }`}
                       >
                         {lbl}
@@ -492,7 +492,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">
+                    <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">
                       {zh ? '画板规格预设' : 'Size Preset'}
                     </label>
                     <select
@@ -510,7 +510,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                           true
                         );
                       }}
-                      className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1 text-[11px]"
+                      className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 text-[11px]"
                     >
                       {(Object.keys(FIXED_BOARD_PRESETS) as FixedBoardPreset[]).map((k) => (
                         <option key={k} value={k}>
@@ -522,30 +522,30 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
 
                   <div className="grid grid-cols-2 gap-2 font-mono">
                     <div>
-                      <label className="block text-[10px] text-slate-400 mb-0.5">Width</label>
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">Width</label>
                       <input
                         type="number"
                         value={activeBoard.width}
                         onChange={(e) => onUpdateArtboard({ width: Math.max(320, Number(e.target.value)) })}
-                        className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1 tabular-nums"
+                        className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-slate-400 mb-0.5">Height</label>
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">Height</label>
                       <input
                         type="number"
                         value={activeBoard.height}
                         onChange={(e) => onUpdateArtboard({ height: Math.max(240, Number(e.target.value)) })}
-                        className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1 tabular-nums"
+                        className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 tabular-nums"
                       />
                     </div>
                   </div>
                 </div>
 
                 {overflowReport.hasOverflow && (
-                  <div className="p-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-200 space-y-2 text-[11px]">
+                  <div className="p-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-200 space-y-2 text-[11px]">
                     <div className="flex items-start gap-1.5 font-semibold">
-                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-500 dark:text-amber-400" />
                       <span>
                         {zh
                           ? `检测到 ${overflowReport.overflowingIds.length} 个元素超出画板边界`
@@ -566,7 +566,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                           const b = computeAutoFitArtboardBounds(activeBoard);
                           onUpdateArtboard({ mode: 'auto-fit', ...b }, true);
                         }}
-                        className="py-1 rounded border border-amber-400/50 hover:bg-amber-500/20 cursor-pointer"
+                        className="py-1 rounded border border-amber-500/50 hover:bg-amber-500/20 cursor-pointer"
                       >
                         {zh ? '扩板包裹全部' : 'Expand Board'}
                       </button>
@@ -580,7 +580,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
             {selectedItem && (
               <div className="space-y-3">
                 {activeSubSelection && activeSubSelection.itemId === selectedItem.id && (
-                  <div className="p-2 rounded border border-amber-500/40 bg-amber-500/10 text-amber-200 text-[11px] font-mono">
+                  <div className="p-2 rounded border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-200 text-[11px] font-mono">
                     内部焦点：{activeSubSelection.kind}{' '}
                     {activeSubSelection.index !== undefined ? `[${activeSubSelection.index}]` : ''}
                     {activeSubSelection.row !== undefined
@@ -647,7 +647,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                         type="button"
                         title={zh ? '复制样式' : 'Copy Style'}
                         onClick={() => onCopyStyle(selectedItem.style)}
-                        className="p-1 rounded border border-white/15 hover:bg-white/10 cursor-pointer"
+                        className="p-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
                       >
                         <Copy className="w-3 h-3" />
                       </button>
@@ -659,7 +659,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                           copiedStyle &&
                           onUpdateItem({ ...selectedItem, style: { ...selectedItem.style, ...copiedStyle } })
                         }
-                        className="px-1.5 py-0.5 rounded border border-white/15 hover:bg-white/10 disabled:opacity-40 text-[10px] cursor-pointer"
+                        className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-40 text-[10px] cursor-pointer"
                       >
                         粘贴
                       </button>
@@ -669,7 +669,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                         onClick={() =>
                           onUpdateItem({ ...selectedItem, style: getDefaultItemStyle() })
                         }
-                        className="p-1 rounded border border-white/15 hover:bg-white/10 cursor-pointer"
+                        className="p-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
                       </button>
@@ -678,7 +678,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
 
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-[10px] text-slate-400 mb-0.5">填充色</label>
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">填充色</label>
                       <input
                         type="color"
                         value={
@@ -696,7 +696,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-slate-400 mb-0.5">边框色</label>
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">边框色</label>
                       <input
                         type="color"
                         value={
@@ -717,7 +717,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
 
                   <div className="grid grid-cols-3 gap-1.5 font-mono">
                     <div>
-                      <label className="block text-[10px] text-slate-400 mb-0.5">线宽</label>
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">线宽</label>
                       <input
                         type="number"
                         min={0}
@@ -729,11 +729,11 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                             style: { ...selectedItem.style, borderWidth: Number(e.target.value) },
                           })
                         }
-                        className="w-full rounded border border-white/15 bg-[#0B0E14] px-1.5 py-1 tabular-nums"
+                        className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-1.5 py-1 tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-slate-400 mb-0.5">圆角</label>
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">圆角</label>
                       <input
                         type="number"
                         min={0}
@@ -745,11 +745,11 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                             style: { ...selectedItem.style, borderRadius: Number(e.target.value) },
                           })
                         }
-                        className="w-full rounded border border-white/15 bg-[#0B0E14] px-1.5 py-1 tabular-nums"
+                        className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-1.5 py-1 tabular-nums"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] text-slate-400 mb-0.5">阴影</label>
+                      <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">阴影</label>
                       <select
                         value={selectedItem.style.shadow || 'md'}
                         onChange={(e) =>
@@ -761,7 +761,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                             },
                           })
                         }
-                        className="w-full rounded border border-white/15 bg-[#0B0E14] px-1 py-1 text-[10px]"
+                        className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-1 py-1 text-[10px]"
                       >
                         <option value="none">无</option>
                         <option value="sm">轻</option>
@@ -795,7 +795,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                   </div>
                 </div>
 
-                <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={Boolean(selectedItem.coachOnly)}
@@ -812,7 +812,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                   return (
                     <div className="space-y-2">
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
+                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
                           {zh ? '数组元素（逗号分隔）' : 'Array Items'}
                         </label>
                         <input
@@ -842,7 +842,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                                 indexB: 1,
                               })
                             }
-                            className="flex-1 py-1 rounded border border-white/15 hover:bg-white/5 text-[11px] cursor-pointer"
+                            className="flex-1 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 text-[11px] cursor-pointer"
                           >
                             交换 [0] ↔ [1]
                           </button>
@@ -851,7 +851,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                             onClick={() =>
                               onSemanticAction(selectedItem.id, { kind: 'array-clear-pointers' })
                             }
-                            className="px-2 py-1 rounded border border-white/15 hover:bg-white/5 text-[11px] cursor-pointer"
+                            className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 text-[11px] cursor-pointer"
                           >
                             清空指针
                           </button>
@@ -865,7 +865,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                   const linData = selectedItem.payload.data;
                   return (
                     <div className="space-y-2">
-                      <label className="block text-[11px] text-slate-400">
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400">
                         {zh ? '线性结构元素（逗号分隔）' : 'Linear Items'}
                       </label>
                       <input
@@ -881,7 +881,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                             payload: { kind: 'linear', data: { ...linData, items: arr } },
                           });
                         }}
-                        className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1 font-mono"
+                        className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 font-mono"
                       />
                     </div>
                   );
@@ -891,7 +891,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                   const shData = selectedItem.payload.data;
                   return (
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
                         {zh ? '图形文本标签' : 'Shape Label'}
                       </label>
                       <input
@@ -903,7 +903,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                             payload: { kind: 'shape', data: { ...shData, label: e.target.value } },
                           })
                         }
-                        className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1"
+                        className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1"
                       />
                     </div>
                   );
@@ -914,7 +914,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                   return (
                     <div className="space-y-2">
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
+                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
                           {zh ? '嵌入代码块源码' : 'Embedded Code'}
                         </label>
                         <textarea
@@ -926,11 +926,11 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                               payload: { kind: 'codeblock', data: { ...cb, code: e.target.value } },
                             })
                           }
-                          className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
+                          className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
+                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
                           {zh ? '高亮行号（逗号分隔）' : 'Highlighted Lines'}
                         </label>
                         <input
@@ -949,7 +949,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                               },
                             });
                           }}
-                          className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
+                          className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
                         />
                       </div>
                     </div>
@@ -960,7 +960,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                   const mathData = selectedItem.payload.data;
                   return (
                     <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">LaTeX 公式</label>
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">LaTeX 公式</label>
                       <textarea
                         rows={2}
                         value={mathData.latex || ''}
@@ -983,7 +983,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                   const annoData = selectedItem.payload.data;
                   return (
                     <div className="space-y-2">
-                      <label className="block text-[11px] text-slate-400">
+                      <label className="block text-[11px] text-slate-500 dark:text-slate-400">
                         {zh ? '批注内容' : 'Annotation Text'}
                       </label>
                       <textarea
@@ -1006,8 +1006,8 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
 
                 {/* OI Sample <-> Component Bidirectional Converter */}
                 <div className="p-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-black/25 space-y-2">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-200">
-                    <ArrowRightLeft className="w-3.5 h-3.5 text-blue-400" />
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                    <ArrowRightLeft className="w-3.5 h-3.5 text-blue-500 dark:text-blue-400" />
                     <span>{zh ? '竞赛样例双向转换' : 'OI Sample Converter'}</span>
                   </div>
 
@@ -1018,7 +1018,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                           key={sc.id}
                           type="button"
                           onClick={() => setSampleInputText(sc.input)}
-                          className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-slate-200 cursor-pointer"
+                          className="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-[10px] font-mono text-slate-800 dark:text-slate-200 cursor-pointer"
                         >
                           {zh ? `导入样例 #${idx + 1}` : `Sample #${idx + 1}`}
                         </button>
@@ -1050,7 +1050,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                           onSyncSampleToCodeStudio(sampleInputText, selectedItem.name);
                         }
                       }}
-                      className="py-1.5 rounded border border-slate-300 dark:border-white/15 hover:bg-white/5 text-[11px] font-medium cursor-pointer"
+                      className="py-1.5 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 text-[11px] font-medium cursor-pointer"
                     >
                       {zh ? '提取 / 同步样例' : 'Extract / Sync'}
                     </button>
@@ -1127,7 +1127,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
 
                 {/* Add Node */}
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-slate-300">
+                  <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
                     {zh ? `节点 (${graphData.nodes.length})` : `Nodes (${graphData.nodes.length})`}
                   </span>
                   <button
@@ -1159,7 +1159,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                 {/* Add Edge */}
                 <div className="p-2 rounded border border-slate-200 dark:border-white/10 space-y-2">
                   <div className="font-semibold text-[11px] flex items-center gap-1">
-                    <GitBranch className="w-3.5 h-3.5 text-blue-400" />
+                    <GitBranch className="w-3.5 h-3.5 text-blue-500 dark:text-blue-400" />
                     <span>{zh ? '添加边 (支持重边 / 自环)' : 'Add Edge'}</span>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5 font-mono">
@@ -1167,19 +1167,19 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                       value={newEdgeFrom}
                       onChange={(e) => setNewEdgeFrom(e.target.value)}
                       placeholder="u"
-                      className="rounded border border-white/15 bg-[#0B0E14] px-2 py-1"
+                      className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1"
                     />
                     <input
                       value={newEdgeTo}
                       onChange={(e) => setNewEdgeTo(e.target.value)}
                       placeholder="v"
-                      className="rounded border border-white/15 bg-[#0B0E14] px-2 py-1"
+                      className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1"
                     />
                     <input
                       value={newEdgeWeight}
                       onChange={(e) => setNewEdgeWeight(e.target.value)}
                       placeholder="w"
-                      className="rounded border border-white/15 bg-[#0B0E14] px-2 py-1"
+                      className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1"
                     />
                   </div>
                   <button
@@ -1217,7 +1217,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                   {graphData.edges.map((ed) => (
                     <div
                       key={ed.id}
-                      className="px-2 py-1 rounded border border-white/10 flex items-center justify-between gap-2"
+                      className="px-2 py-1 rounded border border-slate-200 dark:border-white/10 flex items-center justify-between gap-2"
                     >
                       <span>
                         {ed.from} {ed.directed ? '→' : '—'} {ed.to}
@@ -1231,7 +1231,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                             edges: graphData.edges.filter((x) => x.id !== ed.id),
                           })
                         }
-                        className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                        className="text-rose-500 dark:text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -1240,7 +1240,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                 </div>
 
                 {/* 4 Graph Text Formats */}
-                <div className="p-2 rounded border border-white/10 space-y-2">
+                <div className="p-2 rounded border border-slate-200 dark:border-white/10 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold">
                       {zh ? '文本导入 / 导出' : 'Graph Text I/O'}
@@ -1248,7 +1248,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                     <select
                       value={graphTextFmt}
                       onChange={(e) => setGraphTextFmt(e.target.value as GraphTextFormat)}
-                      className="rounded border border-white/15 bg-[#0B0E14] px-1.5 py-0.5 text-[10px]"
+                      className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-1.5 py-0.5 text-[10px]"
                     >
                       <option value="oi">竞赛 n m</option>
                       <option value="edgelist">边表</option>
@@ -1261,13 +1261,13 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                     value={graphTextDraft}
                     onChange={(e) => setGraphTextDraft(e.target.value)}
                     placeholder={exportGraphToText(graphData, graphTextFmt)}
-                    className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
+                    className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
                   />
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={() => setGraphTextDraft(exportGraphToText(graphData, graphTextFmt))}
-                      className="py-1 rounded border border-white/15 hover:bg-white/5 text-[11px] cursor-pointer"
+                      className="py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 text-[11px] cursor-pointer"
                     >
                       {zh ? '导出到文本框' : 'Export Text'}
                     </button>
@@ -1300,11 +1300,11 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
             <div>
               <div className="flex items-center justify-between mb-1">
                 <span className="font-semibold flex items-center gap-1">
-                  <Code2 className="w-3.5 h-3.5 text-blue-400" />
+                  <Code2 className="w-3.5 h-3.5 text-blue-500 dark:text-blue-400" />
                   {zh ? '点击代码行绑定当前步骤高亮' : 'Click lines to link current step'}
                 </span>
               </div>
-              <div className="rounded-lg border border-white/10 bg-[#0B0E14] p-2 font-mono text-[11px] max-h-56 overflow-y-auto">
+              <div className="rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] p-2 font-mono text-[11px] max-h-56 overflow-y-auto">
                 {codeLines.map((ln, idx) => {
                   const lineNum = idx + 1;
                   const active = currentStep?.codeLines.includes(lineNum);
@@ -1314,11 +1314,11 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                       onClick={() => onToggleStepCodeLine(lineNum)}
                       className={`px-1.5 py-0.5 rounded flex items-start gap-2 cursor-pointer transition-colors ${
                         active
-                          ? 'bg-blue-500/25 text-white'
-                          : 'text-slate-300 hover:bg-white/5'
+                          ? 'bg-blue-500/15 dark:bg-blue-500/25 text-blue-800 dark:text-white'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-white/5'
                       }`}
                     >
-                      <span className="w-5 text-right text-slate-500 select-none shrink-0 tabular-nums">
+                      <span className="w-5 text-right text-slate-400 dark:text-slate-500 select-none shrink-0 tabular-nums">
                         {lineNum}
                       </span>
                       <span className="whitespace-pre-wrap break-all">{ln || ' '}</span>
@@ -1330,7 +1330,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="block text-[11px] text-slate-400">
+                <label className="block text-[11px] text-slate-500 dark:text-slate-400">
                   {zh ? '源码编辑' : 'Linked Code'}
                 </label>
                 <button
@@ -1338,8 +1338,8 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                   onClick={() => onUpdateScene({ lockedCode: !scene.lockedCode })}
                   className={`flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border cursor-pointer ${
                     scene.lockedCode
-                      ? 'border-amber-500/40 text-amber-400 bg-amber-500/10'
-                      : 'border-white/15 text-slate-400'
+                      ? 'border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10'
+                      : 'border-slate-300 dark:border-white/15 text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   {scene.lockedCode ? <Lock className="w-2.5 h-2.5" /> : <Unlock className="w-2.5 h-2.5" />}
@@ -1351,28 +1351,28 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                 disabled={Boolean(scene.lockedCode)}
                 value={scene.linkedCode}
                 onChange={(e) => onUpdateScene({ linkedCode: e.target.value })}
-                className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1.5 font-mono text-[11px] disabled:opacity-60"
+                className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1.5 font-mono text-[11px] disabled:opacity-60"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
+              <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">
                 {zh ? '全局状态转移公式 (LaTeX)' : 'Transition Formula (LaTeX)'}
               </label>
               <input
                 type="text"
                 value={scene.formulaLatex}
                 onChange={(e) => onUpdateScene({ formulaLatex: e.target.value })}
-                className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
+                className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 font-mono text-[11px]"
               />
             </div>
 
-            <div className="p-2 rounded border border-white/10 bg-black/25 space-y-2">
+            <div className="p-2 rounded border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-black/25 space-y-2">
               <div className="font-semibold text-[11px] flex items-center gap-1.5">
-                <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                <Upload className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
                 <span>{zh ? '外部执行轨迹导入 (JSON)' : 'External Trace Import (JSON)'}</span>
               </div>
-              <p className="text-[10px] text-slate-400">
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
                 {zh
                   ? '已为未来 Yanpb CodeLab 沙盒预留标准轨迹协议接口；支持粘贴外部 Trace JSON 驱动画布推演。'
                   : 'Reserved protocol for future Yanpb CodeLab sandbox traces.'}
@@ -1382,7 +1382,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                 value={traceJsonInput}
                 onChange={(e) => setTraceJsonInput(e.target.value)}
                 placeholder='{"steps":[{"title":"Step 1","explanation":"...","codeLines":[1],"variables":[{"name":"i","value":"0"}]}]}'
-                className="w-full rounded border border-white/15 bg-[#0B0E14] px-2 py-1 font-mono text-[10px]"
+                className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#0B0E14] px-2 py-1 font-mono text-[10px]"
               />
               <button
                 type="button"
@@ -1399,7 +1399,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
         {tab === 'vars' && (
           <div className="space-y-3">
             <div>
-              <div className="font-semibold text-slate-300 mb-1.5">
+              <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 {zh ? '当前步骤变量监视' : 'Variable Watcher'}
               </div>
               <div className="space-y-1 font-mono text-[11px]">
@@ -1411,8 +1411,8 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                       key={i}
                       className={`px-2 py-1 rounded border flex items-center justify-between tabular-nums ${
                         v.changed
-                          ? 'bg-blue-500/15 border-blue-400/50 text-blue-200'
-                          : 'bg-[#0B0E14] border-white/10 text-slate-300'
+                          ? 'bg-blue-500/10 dark:bg-blue-500/15 border-blue-400/50 text-blue-700 dark:text-blue-200'
+                          : 'bg-slate-50 dark:bg-[#0B0E14] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300'
                       }`}
                     >
                       <span>{v.name}</span>
@@ -1424,19 +1424,19 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
             </div>
 
             <div>
-              <div className="font-semibold text-slate-300 mb-1.5">
+              <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 {zh ? '算法执行事件日志' : 'Algorithm Event Log'}
               </div>
               <div className="space-y-1 text-[11px]">
                 {(currentStep?.events || []).map((ev) => (
                   <div
                     key={ev.id}
-                    className="p-2 rounded border border-white/10 bg-[#0B0E14] flex items-start justify-between gap-2"
+                    className="p-2 rounded border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] flex items-start justify-between gap-2"
                   >
-                    <span className="font-mono text-[10px] uppercase text-blue-400 shrink-0">
+                    <span className="font-mono text-[10px] uppercase text-blue-600 dark:text-blue-400 shrink-0">
                       {ev.type}
                     </span>
-                    <span className="text-slate-200 flex-1">{ev.message}</span>
+                    <span className="text-slate-700 dark:text-slate-200 flex-1">{ev.message}</span>
                   </div>
                 ))}
               </div>
@@ -1447,72 +1447,72 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
         {/* TAB 5: VALIDATION REPORT & TEACHING DESIGN (2.0) */}
         {tab === 'verify' && (
           <div className="space-y-3">
-            <div className="p-2.5 rounded-lg border border-white/10 bg-[#0B0E14] space-y-1.5">
+            <div className="p-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="font-semibold flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
                   <span>{zh ? '验证状态与轨迹来源' : 'Validation & Trace Source'}</span>
                 </span>
                 <span
                   className={`font-mono text-[10px] font-bold uppercase ${
                     validationReport.status === 'verified'
-                      ? 'text-emerald-400'
+                      ? 'text-emerald-600 dark:text-emerald-400'
                       : validationReport.status === 'error'
-                        ? 'text-rose-400'
-                        : 'text-amber-400'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-amber-600 dark:text-amber-400'
                   }`}
                 >
                   {validationReport.status}
                 </span>
               </div>
-              <div className="text-[11px] text-slate-400">
-                轨迹来源：<span className="font-mono text-slate-200">{validationReport.traceSource}</span>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                轨迹来源：<span className="font-mono text-slate-800 dark:text-slate-200">{validationReport.traceSource}</span>
               </div>
-              <div className="text-[11px] text-slate-300">{validationReport.summary}</div>
+              <div className="text-[11px] text-slate-700 dark:text-slate-300">{validationReport.summary}</div>
               <div className="grid grid-cols-3 gap-1.5 pt-1 text-center font-mono text-[10px] tabular-nums">
-                <div className="p-1.5 rounded bg-white/[0.03]">
+                <div className="p-1.5 rounded bg-slate-200/70 dark:bg-white/[0.03]">
                   组件 {validationReport.stats.componentCount}
                 </div>
-                <div className="p-1.5 rounded bg-white/[0.03]">
+                <div className="p-1.5 rounded bg-slate-200/70 dark:bg-white/[0.03]">
                   步骤 {validationReport.stats.stepCount}
                 </div>
-                <div className="p-1.5 rounded bg-white/[0.03]">
+                <div className="p-1.5 rounded bg-slate-200/70 dark:bg-white/[0.03]">
                   事件 {validationReport.stats.eventCount}
                 </div>
               </div>
             </div>
 
-            <div className="p-2.5 rounded-lg border border-white/10 bg-[#0B0E14] space-y-2">
+            <div className="p-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] space-y-2">
               <div className="font-semibold text-[11px]">
                 {zh ? '输出一致性核验' : 'Output Verification'}
               </div>
               <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
                 <div>
-                  <label className="block text-[10px] text-slate-400 mb-0.5">
+                  <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">
                     {zh ? '期望输出' : 'Expected'}
                   </label>
                   <input
                     value={scene.expectedOutput || ''}
                     onChange={(e) => onUpdateScene({ expectedOutput: e.target.value })}
                     placeholder="如 28"
-                    className="w-full rounded border border-white/15 bg-black/30 px-2 py-1"
+                    className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-black/30 px-2 py-1"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] text-slate-400 mb-0.5">
+                  <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">
                     {zh ? '实际输出' : 'Actual'}
                   </label>
                   <input
                     value={scene.actualOutput || ''}
                     onChange={(e) => onUpdateScene({ actualOutput: e.target.value })}
                     placeholder="DSL/计算结果"
-                    className="w-full rounded border border-white/15 bg-black/30 px-2 py-1"
+                    className="w-full rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-black/30 px-2 py-1"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="p-2.5 rounded-lg border border-white/10 bg-[#0B0E14] space-y-2">
+            <div className="p-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0B0E14] space-y-2">
               <div className="font-semibold text-[11px]">
                 {zh ? '课堂教学与视图模式' : 'Teaching Design'}
               </div>
@@ -1528,7 +1528,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                       },
                     })
                   }
-                  className="rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px]"
+                  className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-black/30 px-2 py-1 text-[11px]"
                 >
                   {(['GESP', 'CSP-J', 'CSP-S', 'NOIP', 'ACM', '省选基础'] as TeachingTier[]).map((t) => (
                     <option key={t} value={t}>{t}</option>
@@ -1545,7 +1545,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                       },
                     })
                   }
-                  className="rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px]"
+                  className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-black/30 px-2 py-1 text-[11px]"
                 >
                   <option value="heuristic">启发式教学</option>
                   <option value="deductive">推导型讲解</option>
@@ -1572,7 +1572,7 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                     className={`flex-1 py-1 rounded border text-[11px] font-medium cursor-pointer ${
                       (scene.teaching?.viewRole || 'coach') === role
                         ? 'bg-blue-600 text-white border-blue-600'
-                        : 'border-white/15 text-slate-400'
+                        : 'border-slate-300 dark:border-white/15 text-slate-600 dark:text-slate-400'
                     }`}
                   >
                     {role === 'coach' ? (zh ? '教练视角 (全批注)' : 'Coach') : zh ? '学生视角 (隐藏提示)' : 'Student'}
@@ -1582,11 +1582,11 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <div className="font-semibold text-[11px] text-slate-300">
+              <div className="font-semibold text-[11px] text-slate-700 dark:text-slate-300">
                 {zh ? `校验明细 (${validationReport.issues.length})` : `Issues (${validationReport.issues.length})`}
               </div>
               {validationReport.issues.length === 0 ? (
-                <div className="p-2.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 flex items-center gap-2">
+                <div className="p-2.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>{zh ? '所有边界、数据结构与快照校验均已通过。' : 'All checks passed.'}</span>
                 </div>
@@ -1596,10 +1596,10 @@ export const StudioRightPanel: React.FC<StudioRightPanelProps> = ({
                     key={iss.id}
                     className={`p-2 rounded border text-[11px] space-y-1 ${
                       iss.severity === 'error'
-                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-200'
                         : iss.severity === 'warning'
-                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                          : 'border-blue-500/30 bg-blue-500/10 text-blue-200'
+                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-200'
+                          : 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-200'
                     }`}
                   >
                     <div className="font-semibold">

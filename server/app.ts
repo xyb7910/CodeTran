@@ -14,6 +14,16 @@ import {
   type CloudWorkspaceRecord,
   type TransitRecord,
 } from './transitStore.ts';
+import {
+  cancelExecutionJob,
+  detectExecutionCapabilities,
+  executeNativeRun,
+  executeNativeStressBatch,
+  type ExecCompilerProfile,
+  type ExecRunCaseInput,
+  type ExecSourceFile,
+  type StressBatchRequest,
+} from './executionEngine.ts';
 
 const MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
 
@@ -36,6 +46,17 @@ function verifyPassword(password: string, stored: string): boolean {
 
 function hashSyncKey(key: string): string {
   return crypto.createHash('sha256').update(key).digest('hex');
+}
+
+function hashManageToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function verifyManageToken(token: string, expectedHash: string | null | undefined): boolean {
+  if (!token || !expectedHash || !/^[0-9a-f]{64}$/i.test(expectedHash)) return false;
+  const actualBuf = crypto.createHash('sha256').update(token).digest();
+  const expectedBuf = Buffer.from(expectedHash, 'hex');
+  return actualBuf.length === expectedBuf.length && crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
 // Rate limiter buckets for AI routes
@@ -362,12 +383,14 @@ export function createApiApp({ hosted = false } = {}) {
 
       const now = Date.now();
       const expiresAt = now + ttlMinutes * 60_000;
+      const manageToken = crypto.randomBytes(24).toString('base64url');
       const record: TransitRecord = {
         code: '',
         payloadType,
         payload: body.payload,
         readOnly,
         passwordHash: password ? hashPassword(password) : null,
+        manageTokenHash: hashManageToken(manageToken),
         maxViews,
         viewsUsed: 0,
         burnAfterRead,
@@ -387,6 +410,7 @@ export function createApiApp({ hosted = false } = {}) {
 
       res.status(201).json({
         code: record.code,
+        manageToken,
         payloadType,
         readOnly,
         burnAfterRead,
@@ -395,6 +419,126 @@ export function createApiApp({ hosted = false } = {}) {
         createdAt: now,
         expiresAt,
       });
+    })
+  );
+
+  // Batch inspect creator-owned active transit codes (verified by per-code manageToken)
+  app.post(
+    '/api/transit/dashboard',
+    storageRoute(async (req, res) => {
+      const ip = getClientIp(req);
+      if ((await store.take(`dash:${ip}`, 60_000)) > 60) {
+        res.status(429).json({ error: 'RATE_LIMITED', message: '查询过于频繁，请稍后再试' });
+        return;
+      }
+
+      const body = req.body as { items?: unknown } | undefined;
+      if (!body || !Array.isArray(body.items)) {
+        res.status(400).json({ error: 'INVALID_REQUEST', message: '无效查询列表' });
+        return;
+      }
+
+      const entries = body.items
+        .filter(
+          (entry): entry is { code: string; manageToken: string } =>
+            Boolean(entry) &&
+            typeof entry === 'object' &&
+            typeof (entry as { code?: unknown }).code === 'string' &&
+            /^\d{6}$/.test((entry as { code: string }).code) &&
+            typeof (entry as { manageToken?: unknown }).manageToken === 'string' &&
+            (entry as { manageToken: string }).manageToken.length >= 16 &&
+            (entry as { manageToken: string }).manageToken.length <= 128
+        )
+        .slice(0, 50);
+
+      const records = await Promise.all(entries.map((entry) => store.find(entry.code)));
+      const active: Array<{
+        code: string;
+        payloadType: 'source' | 'workspace';
+        readOnly: boolean;
+        burnAfterRead: boolean;
+        maxViews: number | null;
+        viewsUsed: number;
+        remainingViews: number | null;
+        hasPassword: boolean;
+        createdAt: number;
+        expiresAt: number;
+      }> = [];
+      const inactiveCodes: string[] = [];
+
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const record = records[i];
+        if (!record || !verifyManageToken(entry.manageToken, record.manageTokenHash)) {
+          inactiveCodes.push(entry.code);
+          continue;
+        }
+        const remainingViews =
+          record.maxViews !== null
+            ? Math.max(0, record.maxViews - record.viewsUsed)
+            : record.burnAfterRead
+              ? Math.max(0, 1 - record.viewsUsed)
+              : null;
+
+        active.push({
+          code: record.code,
+          payloadType: record.payloadType,
+          readOnly: record.readOnly,
+          burnAfterRead: record.burnAfterRead,
+          maxViews: record.maxViews,
+          viewsUsed: record.viewsUsed,
+          remainingViews,
+          hasPassword: Boolean(record.passwordHash),
+          createdAt: record.createdAt,
+          expiresAt: record.expiresAt,
+        });
+      }
+
+      res.json({ active, inactiveCodes, checkedAt: Date.now() });
+    })
+  );
+
+  // Revoke an active 6-digit transit code (verified by per-code x-manage-token)
+  app.delete(
+    '/api/transit/:code',
+    storageRoute(async (req, res) => {
+      const ip = getClientIp(req);
+      if ((await store.take(`revoke:${ip}`, 60_000)) > 30) {
+        res.status(429).json({ error: 'RATE_LIMITED', message: '撤销请求过于频繁，请稍后再试' });
+        return;
+      }
+
+      const code = String(req.params.code || '').trim();
+      if (!/^\d{6}$/.test(code)) {
+        res.status(400).json({ error: 'INVALID_CODE', message: '提取码格式应为 6 位数字' });
+        return;
+      }
+
+      const rawToken = req.headers['x-manage-token'];
+      const manageToken = typeof rawToken === 'string' ? rawToken.trim() : '';
+      if (!manageToken) {
+        res.status(401).json({ error: 'MANAGE_TOKEN_REQUIRED', message: '缺少提取码管理凭证' });
+        return;
+      }
+
+      const record = await store.find(code);
+      if (!record) {
+        notFound(res);
+        return;
+      }
+
+      if (!verifyManageToken(manageToken, record.manageTokenHash)) {
+        res.status(403).json({ error: 'FORBIDDEN', message: '无权撤销此提取码' });
+        return;
+      }
+
+      const revoked = await store.revoke(code, record.createdAt);
+      if (!revoked) {
+        notFound(res);
+        return;
+      }
+
+      res.json({ ok: true, code });
     })
   );
 
@@ -547,6 +691,160 @@ export function createApiApp({ hosted = false } = {}) {
       res.json({ ok: true });
     })
   );
+
+  // IDE / Debug AI Assistant endpoint (uses user-supplied key via headers + explicit consent)
+  app.post('/api/ai/ide-assist', async (req, res) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`ai-ide:${ip}`, 25, 60_000)) {
+      res.status(429).json({ error: 'RATE_LIMITED', message: 'AI 编程助手请求过于频繁，请稍后再试' });
+      return;
+    }
+    const body = req.body as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || body.userConsent !== true) {
+      res.status(400).json({
+        error: 'CONSENT_REQUIRED',
+        message: '调用外部 AI 模型前必须先由用户确认同意发送当前代码与诊断上下文',
+      });
+      return;
+    }
+    try {
+      const cfg = extractUserAiConfig(req);
+      const task = typeof body.task === 'string' ? body.task : 'explain';
+      const validTasks = ['explain', 'diagnose', 'refactor', 'generate_brute', 'generate_gen', 'fix_diff'];
+      const assist = await aiProvider.generateIdeAssist(cfg, {
+        task: (validTasks.includes(task) ? task : 'explain') as Parameters<typeof aiProvider.generateIdeAssist>[1]['task'],
+        assistLevel: ([1, 2, 3, 4, 5].includes(Number(body.assistLevel)) ? Number(body.assistLevel) : 5) as 1 | 2 | 3 | 4 | 5,
+        language: typeof body.language === 'string' ? body.language.slice(0, 40) : 'cpp17',
+        code: typeof body.code === 'string' ? body.code.slice(0, 24000) : '',
+        selectedCode: typeof body.selectedCode === 'string' ? body.selectedCode.slice(0, 8000) : undefined,
+        problemStatement: typeof body.problemStatement === 'string' ? body.problemStatement.slice(0, 8000) : undefined,
+        diagnosticsText: typeof body.diagnosticsText === 'string' ? body.diagnosticsText.slice(0, 4000) : undefined,
+        stderrText: typeof body.stderrText === 'string' ? body.stderrText.slice(0, 4000) : undefined,
+        failingInput: typeof body.failingInput === 'string' ? body.failingInput.slice(0, 4000) : undefined,
+        expectedOutput: typeof body.expectedOutput === 'string' ? body.expectedOutput.slice(0, 4000) : undefined,
+        actualOutput: typeof body.actualOutput === 'string' ? body.actualOutput.slice(0, 4000) : undefined,
+        customPrompt: typeof body.customPrompt === 'string' ? body.customPrompt.slice(0, 2000) : undefined,
+      });
+      res.json({ ok: true, assist });
+    } catch (err) {
+      if (err instanceof MissingApiKeyError) {
+        res.status(401).json({ error: err.code, message: err.message });
+        return;
+      }
+      if (err instanceof InvalidBaseUrlError) {
+        res.status(400).json({ error: err.code, message: err.message });
+        return;
+      }
+      res.status(502).json({
+        error: 'AI_PROVIDER_ERROR',
+        message: err instanceof Error ? err.message : 'AI 辅助请求失败',
+      });
+    }
+  });
+
+  // Execution Engine capabilities & sandboxed compile/run/stress endpoints
+  app.get('/api/exec/capabilities', (_req, res) => {
+    res.json(detectExecutionCapabilities(hosted));
+  });
+
+  app.post('/api/exec/run', async (req, res) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`exec-run:${ip}`, 30, 60_000)) {
+      res.status(429).json({ error: 'RATE_LIMITED', message: '编译运行请求过于频繁，请稍后再试' });
+      return;
+    }
+    const body = req.body as {
+      jobId?: unknown;
+      files?: unknown;
+      profile?: unknown;
+      compileOnly?: unknown;
+      cases?: unknown;
+    } | undefined;
+
+    if (!body || !Array.isArray(body.files) || !body.profile || typeof body.profile !== 'object') {
+      res.status(400).json({ error: 'INVALID_REQUEST', message: '缺少编译文件或编译配置' });
+      return;
+    }
+
+    const jobId = typeof body.jobId === 'string' && /^[A-Za-z0-9_-]{4,48}$/.test(body.jobId)
+      ? body.jobId
+      : `job-${crypto.randomBytes(6).toString('hex')}`;
+
+    const onClose = () => {
+      if (!res.writableEnded) {
+        cancelExecutionJob(jobId);
+      }
+    };
+    res.on('close', onClose);
+
+    try {
+      const result = await executeNativeRun({
+        hosted,
+        jobId,
+        files: body.files as ExecSourceFile[],
+        profile: body.profile as ExecCompilerProfile,
+        compileOnly: Boolean(body.compileOnly),
+        cases: Array.isArray(body.cases) ? (body.cases as ExecRunCaseInput[]) : [{ id: 'stdin', input: '' }],
+      });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '执行引擎调用失败';
+      const status = msg.includes('unavailable') || msg.includes('does not execute') ? 503 : 400;
+      res.status(status).json({ error: status === 503 ? 'EXEC_NOT_AVAILABLE' : 'EXEC_ERROR', message: msg });
+    } finally {
+      res.off('close', onClose);
+    }
+  });
+
+  app.post('/api/exec/stress', async (req, res) => {
+    const ip = getClientIp(req);
+    if (!checkRateLimit(`exec-stress:${ip}`, 15, 60_000)) {
+      res.status(429).json({ error: 'RATE_LIMITED', message: '自动对拍请求过于频繁，请稍后再试' });
+      return;
+    }
+    const body = req.body as Partial<StressBatchRequest> | undefined;
+    if (
+      !body ||
+      !Array.isArray(body.mainFiles) ||
+      !Array.isArray(body.bruteFiles) ||
+      !Array.isArray(body.genFiles)
+    ) {
+      res.status(400).json({ error: 'INVALID_REQUEST', message: '对拍需要 main、brute 与 gen 程序源码' });
+      return;
+    }
+
+    const jobId = typeof body.jobId === 'string' && /^[A-Za-z0-9_-]{4,48}$/.test(body.jobId)
+      ? body.jobId
+      : `stress-${crypto.randomBytes(6).toString('hex')}`;
+
+    const onClose = () => {
+      if (!res.writableEnded) {
+        cancelExecutionJob(jobId);
+      }
+    };
+    res.on('close', onClose);
+
+    try {
+      const result = await executeNativeStressBatch(hosted, {
+        ...(body as StressBatchRequest),
+        jobId,
+      });
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '自动对拍失败';
+      const status = msg.includes('unavailable') || msg.includes('does not execute') ? 503 : 400;
+      res.status(status).json({ error: status === 503 ? 'EXEC_NOT_AVAILABLE' : 'EXEC_ERROR', message: msg });
+    } finally {
+      res.off('close', onClose);
+    }
+  });
+
+  app.post('/api/exec/cancel', (req, res) => {
+    const body = req.body as { jobId?: unknown } | undefined;
+    const jobId = typeof body?.jobId === 'string' ? body.jobId : '';
+    const cancelled = jobId ? cancelExecutionJob(jobId) : false;
+    res.json({ ok: true, cancelled });
+  });
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API_NOT_FOUND', message: '接口不存在' });

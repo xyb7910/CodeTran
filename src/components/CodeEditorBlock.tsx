@@ -701,7 +701,7 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
       )}
 
       {/* Real CodeMirror 6 Editor Surface */}
-      <div className="px-3 py-1 overflow-x-auto">
+      <div className="px-3 py-1 overflow-x-auto carbon-code-preview">
         <div ref={editorHostRef} />
       </div>
 

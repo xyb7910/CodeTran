@@ -82,14 +82,14 @@ export const GuideModal: React.FC<GuideModalProps> = ({
         chapterZh: '工作区导航',
         chapterEn: 'Navigation',
         selector: '[data-tour="studio-switcher"]',
-        titleZh: '卡片翻转切换工作室',
+        titleZh: '卡片翻转切换 4 大工作室',
         titleEn: 'Flip-Card Studio Switcher',
         bodyZh:
-          '界面平时只展示当前激活的工作区。点击顶部中央的卡片切换器即可 3D 翻转切换至另一工作室：正面为 Code Studio（代码美化、重点标记与样例对比），背面为 Algorithm Studio（算法可视化与时间轴推演）。',
+          '界面平时只展示当前激活的工作区。点击顶部中央的卡片切换器即可 3D 翻转切换至 Code Studio（代码卡片排版）、Algorithm Studio（算法画布推演）、IDE Studio（在线编码评测）与 Debug Studio（断点单步调试）。',
         bodyEn:
-          'Only the active studio is displayed at a time. Click the center card switcher to flip between Code Studio (code styling, highlights, sample diffs) and Algorithm Studio (interactive algorithm trace canvas).',
-        actionHintZh: '提示：翻转切换后原有画布草稿会自动保留在浏览器本地。',
-        actionHintEn: 'Drafts across both studios persist locally.',
+          'Only the active studio is displayed at a time. Click the center card switcher to flip between Code Studio, Algorithm Studio, IDE Studio (online execution & sample judge), and Debug Studio (breakpoints & variable stepping).',
+        actionHintZh: '提示：各工作室的源码与输入状态支持一键同步互通。',
+        actionHintEn: 'Source code and stdin sync cleanly across studios.',
       },
       {
         id: 'carbon-style',

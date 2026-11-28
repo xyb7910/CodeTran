@@ -1,6 +1,6 @@
 import { ContestTier, HighlightColor, ProgrammingLanguage } from './workspace';
 
-export type StudioMode = 'code' | 'algorithm';
+export type StudioMode = 'code' | 'algorithm' | 'ide' | 'debug';
 
 export type AlgoComponentType =
   // 1. Array / Matrix / String / Grid

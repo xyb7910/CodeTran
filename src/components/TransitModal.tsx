@@ -14,6 +14,10 @@ import {
   Clock,
   RotateCcw,
   Link2,
+  Activity,
+  RefreshCw,
+  Ban,
+  Eye,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { Locale, WorkspaceDocument } from '../types/workspace';
@@ -127,8 +131,84 @@ export interface RecentTransitItem {
 }
 
 const RECENT_TRANSITS_STORAGE_KEY = 'codetransit_recently_viewed_v1';
+const OWNED_TRANSITS_STORAGE_KEY = 'codetransit_owned_transits_v1';
 const MAX_RECENT_TRANSITS = 8;
+const MAX_OWNED_TRANSITS = 50;
 const MAX_STORED_DIRECT_TOKEN_CHARS = 8192;
+
+export interface OwnedTransitItem {
+  code: string;
+  manageToken: string;
+  title: string;
+  payloadType: 'source' | 'workspace';
+  readOnly: boolean;
+  burnAfterRead: boolean;
+  maxViews: number | null;
+  viewsUsed: number;
+  remainingViews: number | null;
+  hasPassword: boolean;
+  createdAt: number;
+  expiresAt: number;
+}
+
+function loadOwnedTransits(): OwnedTransitItem[] {
+  try {
+    const raw = window.localStorage.getItem(OWNED_TRANSITS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    return parsed
+      .filter((item): item is OwnedTransitItem => {
+        if (!item || typeof item !== 'object') return false;
+        return (
+          typeof item.code === 'string' &&
+          /^\d{6}$/.test(item.code) &&
+          typeof item.manageToken === 'string' &&
+          item.manageToken.length >= 16 &&
+          typeof item.title === 'string' &&
+          (item.payloadType === 'source' || item.payloadType === 'workspace') &&
+          typeof item.createdAt === 'number' &&
+          typeof item.expiresAt === 'number' &&
+          item.expiresAt > now
+        );
+      })
+      .slice(0, MAX_OWNED_TRANSITS);
+  } catch {
+    return [];
+  }
+}
+
+function saveOwnedTransits(items: OwnedTransitItem[]): void {
+  try {
+    const now = Date.now();
+    const active = items.filter((item) => item.expiresAt > now).slice(0, MAX_OWNED_TRANSITS);
+    if (active.length === 0) {
+      window.localStorage.removeItem(OWNED_TRANSITS_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(OWNED_TRANSITS_STORAGE_KEY, JSON.stringify(active));
+    }
+  } catch {
+    // Ignore storage quota or restricted localStorage environments
+  }
+}
+
+function formatRemainingDuration(expiresAt: number, zh: boolean): string {
+  const diffMs = expiresAt - Date.now();
+  if (diffMs <= 0) return zh ? '已过期' : 'Expired';
+  const totalMinutes = Math.floor(diffMs / 60_000);
+  if (totalMinutes < 1) return zh ? '不足 1 分钟' : '< 1m left';
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const mins = totalMinutes % 60;
+  if (days > 0) {
+    return zh ? `${days} 天 ${hours} 小时后过期` : `${days}d ${hours}h left`;
+  }
+  if (hours > 0) {
+    return zh ? `${hours} 小时 ${mins} 分钟后过期` : `${hours}h ${mins}m left`;
+  }
+  return zh ? `${mins} 分钟后过期` : `${mins}m left`;
+}
 
 function makeDirectRecentCode(token: string): string {
   let hash = 2166136261;
@@ -268,7 +348,7 @@ export const TransitModal: React.FC<TransitModalProps> = ({
     state: 'checking',
   });
   const [checkAttempt, setCheckAttempt] = useState(0);
-  const [tab, setTab] = useState<'send' | 'receive' | 'cloud'>(
+  const [tab, setTab] = useState<'send' | 'receive' | 'dashboard' | 'cloud'>(
     initialPickupCode || initialDirectToken ? 'receive' : 'send'
   );
   const [sendMode, setSendMode] = useState<'server' | 'direct'>('server');
@@ -303,6 +383,13 @@ export const TransitModal: React.FC<TransitModalProps> = ({
   const [unlockPassword, setUnlockPassword] = useState('');
   const [burnedNotice, setBurnedNotice] = useState(false);
   const [recentTransits, setRecentTransits] = useState<RecentTransitItem[]>(() => loadRecentTransits());
+
+  // Dashboard state (creator-owned active 6-digit transit codes)
+  const [ownedTransits, setOwnedTransits] = useState<OwnedTransitItem[]>(() => loadOwnedTransits());
+  const [dashboardLoading, setDashboardLoading] = useState(false);
+  const [dashboardError, setDashboardError] = useState('');
+  const [revokingCode, setRevokingCode] = useState<string | null>(null);
+  const [confirmRevokeCode, setConfirmRevokeCode] = useState<string | null>(null);
 
   // Cloud sync state
   const [syncKey, setSyncKey] = useState(initialSyncKey);
@@ -397,7 +484,15 @@ export const TransitModal: React.FC<TransitModalProps> = ({
         return;
       }
 
-      const json = await transitRequest<{ code: string; expiresAt: number }>('/api/transit', zh, {
+      const json = await transitRequest<{
+        code: string;
+        manageToken?: string;
+        createdAt?: number;
+        expiresAt: number;
+        maxViews?: number | null;
+        burnAfterRead?: boolean;
+        hasPassword?: boolean;
+      }>('/api/transit', zh, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -413,6 +508,33 @@ export const TransitModal: React.FC<TransitModalProps> = ({
 
       if (!/^\d{6}$/.test(json.code) || !Number.isFinite(json.expiresAt)) {
         throw new TransitRequestError('unavailable', issueMessage('unavailable', zh));
+      }
+
+      if (json.manageToken) {
+        const createdItem: OwnedTransitItem = {
+          code: json.code,
+          manageToken: json.manageToken,
+          title: extractTransitTitle(payloadType, payload, zh),
+          payloadType,
+          readOnly,
+          burnAfterRead: Boolean(json.burnAfterRead ?? burnAfterRead),
+          maxViews: maxViewCount,
+          viewsUsed: 0,
+          remainingViews:
+            maxViewCount !== null
+              ? maxViewCount
+              : burnAfterRead
+                ? 1
+                : null,
+          hasPassword: Boolean(json.hasPassword ?? password.trim()),
+          createdAt: typeof json.createdAt === 'number' ? json.createdAt : Date.now(),
+          expiresAt: json.expiresAt,
+        };
+        setOwnedTransits((prev) => {
+          const next = [createdItem, ...prev.filter((item) => item.code !== json.code)].slice(0, MAX_OWNED_TRANSITS);
+          saveOwnedTransits(next);
+          return next;
+        });
       }
 
       setService({ state: 'ready' });
@@ -434,6 +556,118 @@ export const TransitModal: React.FC<TransitModalProps> = ({
       }
     } finally {
       setSending(false);
+    }
+  };
+
+  const refreshDashboard = async (itemsToCheck = ownedTransits) => {
+    const now = Date.now();
+    const candidates = itemsToCheck.filter((item) => item.expiresAt > now);
+    if (candidates.length === 0) {
+      if (itemsToCheck.length > 0) {
+        setOwnedTransits([]);
+        saveOwnedTransits([]);
+      }
+      return;
+    }
+
+    setDashboardLoading(true);
+    setDashboardError('');
+    try {
+      const res = await transitRequest<{
+        active: Array<{
+          code: string;
+          payloadType: 'source' | 'workspace';
+          readOnly: boolean;
+          burnAfterRead: boolean;
+          maxViews: number | null;
+          viewsUsed: number;
+          remainingViews: number | null;
+          hasPassword: boolean;
+          createdAt: number;
+          expiresAt: number;
+        }>;
+        inactiveCodes: string[];
+      }>('/api/transit/dashboard', zh, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: candidates.map((item) => ({
+            code: item.code,
+            manageToken: item.manageToken,
+          })),
+        }),
+      });
+
+      const activeMap = new Map(res.active.map((entry) => [entry.code, entry]));
+      const inactiveSet = new Set(res.inactiveCodes);
+      setOwnedTransits((prev) => {
+        const next: OwnedTransitItem[] = [];
+        for (const item of prev) {
+          if (inactiveSet.has(item.code) || item.expiresAt <= Date.now()) continue;
+          const live = activeMap.get(item.code);
+          if (live) {
+            next.push({
+              ...item,
+              payloadType: live.payloadType,
+              readOnly: live.readOnly,
+              burnAfterRead: live.burnAfterRead,
+              maxViews: live.maxViews,
+              viewsUsed: live.viewsUsed,
+              remainingViews: live.remainingViews,
+              hasPassword: live.hasPassword,
+              createdAt: live.createdAt,
+              expiresAt: live.expiresAt,
+            });
+          } else {
+            next.push(item);
+          }
+        }
+        saveOwnedTransits(next);
+        return next;
+      });
+    } catch (error) {
+      reportError(error, setDashboardError);
+    } finally {
+      setDashboardLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'dashboard' && service.state === 'ready') {
+      void refreshDashboard();
+    }
+  }, [tab, service.state]);
+
+  const handleRevokeTransit = async (item: OwnedTransitItem) => {
+    if (revokingCode) return;
+    setRevokingCode(item.code);
+    setDashboardError('');
+    try {
+      await transitRequest<{ ok: boolean }>(`/api/transit/${item.code}`, zh, {
+        method: 'DELETE',
+        headers: { 'x-manage-token': item.manageToken },
+      });
+      setOwnedTransits((prev) => {
+        const next = prev.filter((entry) => entry.code !== item.code);
+        saveOwnedTransits(next);
+        return next;
+      });
+      setConfirmRevokeCode((cur) => (cur === item.code ? null : cur));
+      setCreatedResult((cur) => (cur?.mode === 'server' && cur.code === item.code ? null : cur));
+    } catch (error) {
+      if (error instanceof TransitRequestError && error.kind === 'request') {
+        // Already expired, burned, or revoked on the server: prune locally
+        setOwnedTransits((prev) => {
+          const next = prev.filter((entry) => entry.code !== item.code);
+          saveOwnedTransits(next);
+          return next;
+        });
+        setConfirmRevokeCode(null);
+      } else {
+        reportError(error, setDashboardError);
+      }
+    } finally {
+      setRevokingCode(null);
     }
   };
 
@@ -704,11 +938,11 @@ export const TransitModal: React.FC<TransitModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="px-6 pt-3 border-b border-slate-200 dark:border-white/10 flex items-center gap-4 text-xs font-medium">
+        <div className="px-6 pt-3 border-b border-slate-200 dark:border-white/10 flex items-center gap-4 text-xs font-medium overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('send')}
-            className={`pb-2.5 border-b-2 flex items-center gap-1.5 cursor-pointer ${
+            className={`pb-2.5 border-b-2 flex items-center gap-1.5 cursor-pointer shrink-0 ${
               tab === 'send' ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500'
             }`}
           >
@@ -718,7 +952,7 @@ export const TransitModal: React.FC<TransitModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('receive')}
-            className={`pb-2.5 border-b-2 flex items-center gap-1.5 cursor-pointer ${
+            className={`pb-2.5 border-b-2 flex items-center gap-1.5 cursor-pointer shrink-0 ${
               tab === 'receive' ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500'
             }`}
           >
@@ -727,8 +961,23 @@ export const TransitModal: React.FC<TransitModalProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setTab('dashboard')}
+            className={`pb-2.5 border-b-2 flex items-center gap-1.5 cursor-pointer shrink-0 ${
+              tab === 'dashboard' ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>{t.transitModal.tabDashboard}</span>
+            {ownedTransits.length > 0 && (
+              <span className="font-mono tabular-nums text-[11px] opacity-80">
+                ({ownedTransits.length})
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('cloud')}
-            className={`pb-2.5 border-b-2 flex items-center gap-1.5 cursor-pointer ${
+            className={`pb-2.5 border-b-2 flex items-center gap-1.5 cursor-pointer shrink-0 ${
               tab === 'cloud' ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500'
             }`}
           >
@@ -1322,6 +1571,279 @@ export const TransitModal: React.FC<TransitModalProps> = ({
                   )}
                 </div>
               </section>
+            </div>
+          )}
+
+          {tab === 'dashboard' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    {t.transitModal.dashboardTitle}
+                  </h3>
+                  <p className="text-slate-500 dark:text-slate-400">
+                    {t.transitModal.dashboardSubtitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={dashboardLoading || ownedTransits.length === 0 || service.state === 'error'}
+                  onClick={() => void refreshDashboard()}
+                  className="h-9 px-3 rounded-lg border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-45 font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${dashboardLoading ? 'animate-spin' : ''}`} />
+                  <span>{t.transitModal.refreshBtn}</span>
+                </button>
+              </div>
+
+              {/* Summary Strip */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03]">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t.transitModal.dashboardActiveCount}
+                  </div>
+                  <div className="mt-1 text-xl font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                    {ownedTransits.filter((item) => item.expiresAt > Date.now()).length}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03]">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {t.transitModal.dashboardExpiringSoon}
+                  </div>
+                  <div className="mt-1 text-xl font-mono font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                    {
+                      ownedTransits.filter(
+                        (item) => item.expiresAt > Date.now() && item.expiresAt - Date.now() <= 60 * 60_000
+                      ).length
+                    }
+                  </div>
+                </div>
+              </div>
+
+              {dashboardError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{dashboardError}</span>
+                </div>
+              )}
+
+              <div className="divide-y divide-slate-200 dark:divide-white/10 border border-slate-200 dark:border-white/10 rounded-lg">
+                {ownedTransits.length === 0 ? (
+                  <div className="p-6 text-center text-slate-500 dark:text-slate-400 space-y-3">
+                    <p>{t.transitModal.dashboardEmpty}</p>
+                    <button
+                      type="button"
+                      onClick={() => setTab('send')}
+                      className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer"
+                    >
+                      {t.transitModal.tabSend}
+                    </button>
+                  </div>
+                ) : (
+                  ownedTransits.map((item) => {
+                    const shareUrl = `${window.location.origin}/?code=${item.code}`;
+                    const totalAllowed =
+                      item.maxViews !== null
+                        ? item.maxViews
+                        : item.burnAfterRead
+                          ? 1
+                          : null;
+                    const remainingCount =
+                      totalAllowed !== null
+                        ? Math.max(0, item.remainingViews ?? totalAllowed - item.viewsUsed)
+                        : null;
+                    const remainingPct =
+                      totalAllowed !== null && totalAllowed > 0 && remainingCount !== null
+                        ? Math.min(100, Math.max(0, Math.round((remainingCount / totalAllowed) * 100)))
+                        : 100;
+                    const barFillClass =
+                      totalAllowed === null
+                        ? 'fill-blue-500/65 dark:fill-blue-400/65'
+                        : remainingPct > 50
+                          ? 'fill-emerald-500'
+                          : remainingPct > 20
+                            ? 'fill-amber-500'
+                            : 'fill-rose-500';
+                    const remainingText =
+                      item.burnAfterRead && item.maxViews === null
+                        ? zh
+                          ? '1 / 1 次（阅后即焚）'
+                          : '1 / 1 (Burn)'
+                        : item.maxViews !== null
+                          ? `${remainingCount} / ${item.maxViews} (${remainingPct}%)`
+                          : zh
+                            ? `${t.transitModal.viewsUnlimited}（已用 ${item.viewsUsed} 次）`
+                            : `${t.transitModal.viewsUnlimited} (${item.viewsUsed} used)`;
+                    const isConfirming = confirmRevokeCode === item.code;
+                    const isRevoking = revokingCode === item.code;
+
+                    return (
+                      <div key={item.code} className="p-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1 flex items-center gap-2.5">
+                            <span className="font-mono font-bold text-base tracking-[0.16em] tabular-nums text-emerald-600 dark:text-emerald-400 shrink-0">
+                              {item.code}
+                            </span>
+                            <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                              {item.title}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(`dash-code-${item.code}`, item.code)}
+                              title={zh ? '复制提取码' : 'Copy code'}
+                              className="h-8 px-2 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-1 cursor-pointer"
+                            >
+                              {copiedKey === `dash-code-${item.code}` ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-500" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              <span>{zh ? '提取码' : 'Code'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(`dash-url-${item.code}`, shareUrl)}
+                              title={zh ? '复制分享链接' : 'Copy share link'}
+                              className="h-8 px-2 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-1 cursor-pointer"
+                            >
+                              {copiedKey === `dash-url-${item.code}` ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-500" />
+                              ) : (
+                                <Link2 className="w-3.5 h-3.5" />
+                              )}
+                              <span>{zh ? '链接' : 'Link'}</span>
+                            </button>
+
+                            {isConfirming ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isRevoking}
+                                  onClick={() => void handleRevokeTransit(item)}
+                                  className="h-8 px-2.5 rounded bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-semibold flex items-center gap-1 cursor-pointer"
+                                >
+                                  {isRevoking && <Loader2 className="w-3 h-3 animate-spin" />}
+                                  <span>{t.transitModal.confirmRevokeBtn}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isRevoking}
+                                  onClick={() => setConfirmRevokeCode(null)}
+                                  className="h-8 px-2 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+                                >
+                                  {t.transitModal.cancelBtn}
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={Boolean(revokingCode) || service.state === 'error'}
+                                onClick={() => setConfirmRevokeCode(item.code)}
+                                className="h-8 px-2.5 rounded border border-rose-300 dark:border-rose-500/35 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 disabled:opacity-45 font-medium flex items-center gap-1 cursor-pointer"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                <span>{t.transitModal.revokeBtn}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums items-start">
+                          <div className="flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span className="text-slate-500 dark:text-slate-400">
+                              {t.transitModal.expiresLabel}:
+                            </span>
+                            <span>{new Date(item.expiresAt).toLocaleString()}</span>
+                            <span className="text-slate-400">
+                              ({formatRemainingDuration(item.expiresAt, zh)})
+                            </span>
+                          </div>
+                          <div
+                            role="progressbar"
+                            aria-label={`${item.code} ${t.transitModal.viewsRemainingLabel}`}
+                            aria-valuemin={0}
+                            aria-valuemax={totalAllowed ?? undefined}
+                            aria-valuenow={remainingCount ?? undefined}
+                            className="space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                                <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                <span>{t.transitModal.viewsRemainingLabel}</span>
+                              </span>
+                              <span className="font-medium text-slate-800 dark:text-slate-100">
+                                {remainingText}
+                              </span>
+                            </div>
+                            <svg
+                              viewBox="0 0 100 6"
+                              preserveAspectRatio="none"
+                              aria-hidden="true"
+                              className="w-full h-1.5 block rounded-sm overflow-hidden"
+                            >
+                              <rect
+                                x="0"
+                                y="0"
+                                width="100"
+                                height="6"
+                                rx="3"
+                                className="fill-slate-200 dark:fill-white/10"
+                              />
+                              <rect
+                                x="0"
+                                y="0"
+                                width={remainingPct}
+                                height="6"
+                                rx="3"
+                                className={`transition-all duration-300 ${barFillClass}`}
+                              />
+                            </svg>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span>
+                            {item.payloadType === 'source'
+                              ? zh
+                                ? '源代码'
+                                : 'Source'
+                              : zh
+                                ? '工作区'
+                                : 'Workspace'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{item.readOnly ? (zh ? '只读' : 'Read-only') : zh ? '可编辑' : 'Editable'}</span>
+                          {item.hasPassword && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-300">
+                                <Lock className="w-3 h-3" />
+                                <span>{t.transitModal.statusProtected}</span>
+                              </span>
+                            </>
+                          )}
+                          {item.burnAfterRead && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
+                                <Flame className="w-3 h-3" />
+                                <span>{zh ? '阅后即焚' : 'Burn after read'}</span>
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
           )}
 

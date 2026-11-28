@@ -1176,18 +1176,18 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
           <button
             type="button"
             onClick={() => setShowDslEditor(true)}
-            className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-white/5 font-mono text-[11px] flex items-center gap-1 cursor-pointer"
+            className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 font-mono text-[11px] flex items-center gap-1 cursor-pointer"
           >
-            <FileCode2 className="w-3.5 h-3.5 text-slate-400" />
+            <FileCode2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
             <span>DSL</span>
           </button>
           <span
             className={`font-mono text-[10px] px-1.5 py-0.5 border rounded ${
               traceSource === 'ai_draft'
-                ? 'border-amber-500/40 text-amber-400'
+                ? 'border-amber-500/40 text-amber-600 dark:text-amber-400'
                 : traceSource === 'dsl' || traceSource === 'builtin'
-                  ? 'border-emerald-500/40 text-emerald-400'
-                  : 'border-slate-500/40 text-slate-400'
+                  ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
+                  : 'border-slate-500/40 text-slate-500 dark:text-slate-400'
             }`}
           >
             {traceLabel}
@@ -1196,43 +1196,43 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
 
         {/* Center Align / Distribute / Group / Snap */}
         <div className="flex items-center gap-0.5">
-          <button type="button" onClick={() => handleAlign('left')} title={zh ? '左对齐' : 'Align Left'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={() => handleAlign('left')} title={zh ? '左对齐' : 'Align Left'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <AlignStartVertical className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={() => handleAlign('centerX')} title={zh ? '水平居中' : 'Align Center X'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={() => handleAlign('centerX')} title={zh ? '水平居中' : 'Align Center X'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <AlignCenterVertical className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={() => handleAlign('right')} title={zh ? '右对齐' : 'Align Right'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={() => handleAlign('right')} title={zh ? '右对齐' : 'Align Right'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <AlignEndVertical className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={() => handleAlign('top')} title={zh ? '顶对齐' : 'Align Top'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={() => handleAlign('top')} title={zh ? '顶对齐' : 'Align Top'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <AlignStartHorizontal className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={() => handleAlign('centerY')} title={zh ? '垂直居中' : 'Align Center Y'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={() => handleAlign('centerY')} title={zh ? '垂直居中' : 'Align Center Y'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <AlignCenterHorizontal className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={() => handleAlign('bottom')} title={zh ? '底对齐' : 'Align Bottom'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={() => handleAlign('bottom')} title={zh ? '底对齐' : 'Align Bottom'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <AlignEndHorizontal className="w-3.5 h-3.5" />
           </button>
 
           <div className="h-4 w-px bg-slate-200 dark:bg-white/15 mx-1" />
 
-          <button type="button" onClick={() => handleDistribute('h')} title={zh ? '水平等距分布' : 'Distribute H'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={() => handleDistribute('h')} title={zh ? '水平等距分布' : 'Distribute H'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <AlignHorizontalDistributeCenter className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={() => handleDistribute('v')} title={zh ? '垂直等距分布' : 'Distribute V'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={() => handleDistribute('v')} title={zh ? '垂直等距分布' : 'Distribute V'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <AlignVerticalDistributeCenter className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={() => handleGroupToggle(true)} title={zh ? '组合选中 (Ctrl+G)' : 'Group'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={() => handleGroupToggle(true)} title={zh ? '组合选中 (Ctrl+G)' : 'Group'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <Group className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={() => handleGroupToggle(false)} title={zh ? '取消组合 (Ctrl+Shift+G)' : 'Ungroup'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={() => handleGroupToggle(false)} title={zh ? '取消组合 (Ctrl+Shift+G)' : 'Ungroup'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <Ungroup className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={handleDuplicateSelected} title={zh ? '创建副本 (Ctrl+D)' : 'Duplicate'} className="p-1.5 rounded hover:bg-white/10 cursor-pointer">
+          <button type="button" onClick={handleDuplicateSelected} title={zh ? '创建副本 (Ctrl+D)' : 'Duplicate'} className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer">
             <Copy className="w-3.5 h-3.5" />
           </button>
-          <button type="button" onClick={handleDeleteSelected} title={zh ? '删除 (Del)' : 'Delete'} className="p-1.5 rounded hover:bg-rose-500/20 text-rose-400 cursor-pointer">
+          <button type="button" onClick={handleDeleteSelected} title={zh ? '删除 (Del)' : 'Delete'} className="p-1.5 rounded hover:bg-rose-500/20 text-rose-500 dark:text-rose-400 cursor-pointer">
             <Trash2 className="w-3.5 h-3.5" />
           </button>
 
@@ -1242,7 +1242,7 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
             type="button"
             onClick={() => setPrefs((p) => ({ ...p, showGrid: !p.showGrid }))}
             title={zh ? '显示网格' : 'Grid'}
-            className={`p-1.5 rounded cursor-pointer ${prefs.showGrid ? 'bg-blue-500/20 text-blue-400' : 'hover:bg-white/10'}`}
+            className={`p-1.5 rounded cursor-pointer ${prefs.showGrid ? 'bg-blue-500/20 text-blue-600 dark:text-blue-400' : 'hover:bg-slate-100 dark:hover:bg-white/10'}`}
           >
             <Grid className="w-3.5 h-3.5" />
           </button>
@@ -1250,7 +1250,7 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
             type="button"
             onClick={() => setPrefs((p) => ({ ...p, snapToGrid: !p.snapToGrid }))}
             title={zh ? '网格吸附' : 'Snap'}
-            className={`p-1.5 rounded cursor-pointer ${prefs.snapToGrid ? 'bg-blue-500/20 text-blue-400' : 'hover:bg-white/10'}`}
+            className={`p-1.5 rounded cursor-pointer ${prefs.snapToGrid ? 'bg-blue-500/20 text-blue-600 dark:text-blue-400' : 'hover:bg-slate-100 dark:hover:bg-white/10'}`}
           >
             <Magnet className="w-3.5 h-3.5" />
           </button>
@@ -1258,7 +1258,7 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
             type="button"
             onClick={handleAutoLayout}
             title={zh ? '画板自动排版' : 'Auto Layout'}
-            className="p-1.5 rounded hover:bg-white/10 cursor-pointer"
+            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
           >
             <LayoutGrid className="w-3.5 h-3.5" />
           </button>
@@ -1266,7 +1266,7 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
             type="button"
             onClick={handleFitContent}
             title={zh ? '适应画布内容 (Shift+1)' : 'Fit Content (Shift+1)'}
-            className="p-1.5 rounded hover:bg-white/10 cursor-pointer"
+            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
           >
             <Scan className="w-3.5 h-3.5" />
           </button>
@@ -1278,7 +1278,7 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
             type="button"
             onClick={() => setShowCommandPalette(true)}
             title={zh ? '命令面板 (Ctrl/Cmd+K)' : 'Command Palette'}
-            className="p-1.5 rounded hover:bg-white/10 text-slate-400 cursor-pointer"
+            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 text-slate-500 dark:text-slate-400 cursor-pointer"
           >
             <Command className="w-3.5 h-3.5" />
           </button>
@@ -1286,7 +1286,7 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
             type="button"
             onClick={() => setShowShortcutHelp(true)}
             title={zh ? '快捷键帮助与自定义 (?)' : 'Shortcuts (?)'}
-            className="p-1.5 rounded hover:bg-white/10 text-slate-400 cursor-pointer"
+            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 text-slate-500 dark:text-slate-400 cursor-pointer"
           >
             <Keyboard className="w-3.5 h-3.5" />
           </button>
@@ -1294,7 +1294,7 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
             type="button"
             onClick={() => setPrefs((p) => ({ ...p, leftOpen: !p.leftOpen }))}
             title={zh ? '折叠左侧栏' : 'Toggle Left'}
-            className={`p-1.5 rounded cursor-pointer ${prefs.leftOpen ? 'text-blue-400' : 'text-slate-400'}`}
+            className={`p-1.5 rounded cursor-pointer ${prefs.leftOpen ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}`}
           >
             <PanelLeft className="w-3.5 h-3.5" />
           </button>
@@ -1302,7 +1302,7 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
             type="button"
             onClick={() => setPrefs((p) => ({ ...p, rightOpen: !p.rightOpen }))}
             title={zh ? '折叠右侧栏' : 'Toggle Right'}
-            className={`p-1.5 rounded cursor-pointer ${prefs.rightOpen ? 'text-blue-400' : 'text-slate-400'}`}
+            className={`p-1.5 rounded cursor-pointer ${prefs.rightOpen ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}`}
           >
             <PanelRight className="w-3.5 h-3.5" />
           </button>
@@ -1310,7 +1310,7 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
             type="button"
             onClick={() => setPrefs((p) => ({ ...p, bottomOpen: !p.bottomOpen }))}
             title={zh ? '折叠时间轴' : 'Toggle Timeline'}
-            className={`p-1.5 rounded cursor-pointer ${prefs.bottomOpen ? 'text-blue-400' : 'text-slate-400'}`}
+            className={`p-1.5 rounded cursor-pointer ${prefs.bottomOpen ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}`}
           >
             <PanelBottom className="w-3.5 h-3.5" />
           </button>
@@ -1318,7 +1318,7 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
             type="button"
             onClick={() => setFullscreen((v) => !v)}
             title={zh ? '全屏工作台' : 'Fullscreen'}
-            className="p-1.5 rounded hover:bg-white/10 cursor-pointer"
+            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
           >
             {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
@@ -1329,18 +1329,18 @@ export const AlgorithmStudio: React.FC<AlgorithmStudioProps> = ({
               void saveSceneSnapshot(scene);
               onNotify(zh ? '已保存算法场景快照' : 'Scene snapshot saved');
             }}
-            className="px-2.5 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-white/5 flex items-center gap-1 cursor-pointer"
+            className="px-2.5 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 flex items-center gap-1 cursor-pointer"
           >
-            <Save className="w-3.5 h-3.5 text-emerald-400" />
+            <Save className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
             <span>{zh ? '保存' : 'Save'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => onShareViaTransit(scene)}
-            className="px-2.5 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-white/5 flex items-center gap-1 cursor-pointer"
+            className="px-2.5 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 flex items-center gap-1 cursor-pointer"
           >
-            <Share2 className="w-3.5 h-3.5 text-blue-400" />
+            <Share2 className="w-3.5 h-3.5 text-blue-500 dark:text-blue-400" />
             <span>{zh ? '中转分享' : 'Share'}</span>
           </button>
 

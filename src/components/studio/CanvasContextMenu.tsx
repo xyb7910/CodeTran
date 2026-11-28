@@ -205,7 +205,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
                         })
                       )
                     }
-                    className="px-1.5 py-0.5 rounded border border-white/15 hover:bg-white/10 text-[10px] cursor-pointer"
+                    className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 text-[10px] cursor-pointer"
                   >
                     {c.labelZh}
                   </button>
@@ -222,7 +222,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
                       })
                     )
                   }
-                  className="px-1.5 py-0.5 rounded border border-white/15 hover:bg-white/10 text-[10px] text-slate-400 cursor-pointer"
+                  className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 text-[10px] text-slate-500 dark:text-slate-400 cursor-pointer"
                 >
                   无
                 </button>
