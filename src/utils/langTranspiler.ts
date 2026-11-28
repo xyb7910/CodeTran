@@ -558,8 +558,180 @@ function translateCinExpr(expr: string, varTypes: Map<string, CppVarKind>): stri
 function translateCoutStmt(stmt: string, varTypes: Map<string, CppVarKind>): string {
   // stmt starts with cout << ...
   const body = stmt.replace(/^(?:std::)?cout\s*<<\s*/, '').replace(/;$/, '');
-  const parts = splitTopLevelArgs(body, '<<').map((p) => translateCppExpr(p, varTypes));
-  return `__coutWrite(${parts.join(', ')});`;
+  const rawParts = splitTopLevelArgs(body, '<<');
+  let precision: number | null = null;
+  let isFixed = false;
+  const outArgs: string[] = [];
+
+  for (const rawPart of rawParts) {
+    const p = rawPart.trim();
+    if (!p) continue;
+    if (p === 'fixed' || p === 'std::fixed') {
+      isFixed = true;
+      continue;
+    }
+    const precMatch = p.match(/^(?:std::)?setprecision\s*\(\s*(\d+)\s*\)$/);
+    if (precMatch) {
+      precision = Number(precMatch[1]);
+      continue;
+    }
+    const expr = translateCppExpr(p, varTypes);
+    if (isFixed && precision !== null && !/^["'`]/.test(expr)) {
+      outArgs.push(`Number(${expr}).toFixed(${precision})`);
+    } else {
+      outArgs.push(expr);
+    }
+  }
+  return `__coutWrite(${outArgs.join(', ')});`;
+}
+
+function splitCppLineIntoStatements(line: string): string[] {
+  const rawChunks: string[] = [];
+  let cur = '';
+  let paren = 0;
+  let bracket = 0;
+  let initBrace = 0;
+  let quote: string | null = null;
+
+  const pushCur = () => {
+    const t = cur.trim();
+    if (t) rawChunks.push(t);
+    cur = '';
+  };
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && i + 1 < line.length) {
+        cur += line[++i];
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '(') {
+      paren++;
+      cur += ch;
+      continue;
+    }
+    if (ch === ')') {
+      paren = Math.max(0, paren - 1);
+      cur += ch;
+      continue;
+    }
+    if (ch === '[') {
+      bracket++;
+      cur += ch;
+      continue;
+    }
+    if (ch === ']') {
+      bracket = Math.max(0, bracket - 1);
+      cur += ch;
+      continue;
+    }
+
+    if (paren === 0 && bracket === 0) {
+      if (ch === '{') {
+        const beforeTrimmed = cur.trimEnd();
+        const prevChar = beforeTrimmed[beforeTrimmed.length - 1] || '';
+        const isInitializer =
+          initBrace > 0 ||
+          prevChar === '=' ||
+          prevChar === ',' ||
+          prevChar === '(' ||
+          prevChar === '[' ||
+          /\breturn$/.test(beforeTrimmed);
+        if (isInitializer) {
+          initBrace++;
+          cur += ch;
+        } else {
+          cur += ch;
+          pushCur();
+        }
+        continue;
+      }
+      if (ch === '}') {
+        if (initBrace > 0) {
+          initBrace--;
+          cur += ch;
+        } else {
+          pushCur();
+          rawChunks.push('}');
+        }
+        continue;
+      }
+      if (ch === ';' && initBrace === 0) {
+        cur += ch;
+        pushCur();
+        continue;
+      }
+    }
+
+    cur += ch;
+  }
+  pushCur();
+
+  // Expand single-line control statements without braces (e.g. `for (...) cin >> a[i];` or `if (x) y = 1;`)
+  const expanded: string[] = [];
+  const expandChunk = (chunk: string) => {
+    const ctrlMatch = chunk.match(/^(else\s+if|if|for|while)\s*\(/);
+    if (ctrlMatch) {
+      let depth = 0;
+      let q: string | null = null;
+      let closeIdx = -1;
+      const openIdx = chunk.indexOf('(');
+      for (let i = openIdx; i < chunk.length; i++) {
+        const ch = chunk[i];
+        if (q) {
+          if (ch === '\\') i++;
+          else if (ch === q) q = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          q = ch;
+          continue;
+        }
+        if (ch === '(') depth++;
+        else if (ch === ')') {
+          depth--;
+          if (depth === 0) {
+            closeIdx = i;
+            break;
+          }
+        }
+      }
+      if (closeIdx !== -1) {
+        const header = chunk.slice(0, closeIdx + 1).trim();
+        const tail = chunk.slice(closeIdx + 1).trim();
+        if (tail && tail !== '{') {
+          expanded.push(`${header} {`);
+          expandChunk(tail);
+          expanded.push('}');
+          return;
+        }
+      }
+    } else if (/^else\b(?!\s+if\b)/.test(chunk)) {
+      const tail = chunk.slice(4).trim();
+      if (tail && tail !== '{') {
+        expanded.push('else {');
+        expandChunk(tail);
+        expanded.push('}');
+        return;
+      }
+    }
+    expanded.push(chunk);
+  };
+
+  for (const ch of rawChunks) {
+    expandChunk(ch);
+  }
+  return expanded;
 }
 
 export function transpileCppToJs(source: string): TranspiledProgram {
@@ -599,186 +771,215 @@ export function transpileCppToJs(source: string): TranspiledProgram {
       inBlockComment = true;
     }
 
-    const line = stripCppLineComment(raw).trim();
-    if (!line) continue;
+    const trimmedLine = stripCppLineComment(raw).trim();
+    if (!trimmedLine) continue;
 
     // Preprocessor
-    if (line.startsWith('#')) {
-      const defMatch = line.match(/^#define\s+([A-Za-z_]\w*)\s+(.+)$/);
+    if (trimmedLine.startsWith('#')) {
+      const defMatch = trimmedLine.match(/^#define\s+([A-Za-z_]\w*)\s+(.+)$/);
       if (defMatch) {
         defines.set(defMatch[1], defMatch[2].trim());
       }
       continue;
     }
 
-    if (
-      /^using\s+namespace\s+std\s*;$/.test(line) ||
-      /^ios(_base)?::sync_with_stdio\s*\([^)]*\)\s*;$/.test(line) ||
-      /^cin\.tie\s*\([^)]*\)\s*;$/.test(line) ||
-      /^cout\.tie\s*\([^)]*\)\s*;$/.test(line)
-    ) {
-      continue;
-    }
+    const statements = splitCppLineIntoStatements(trimmedLine);
 
-    // Function signature: `int main() {` or `int dfs(int u, int p) {`
-    const fnMatch = line.match(
-      /^(?:inline\s+)?(?:static\s+)?(?:unsigned\s+)?(?:long\s+long|long|int|double|float|bool|char|string|void|auto)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*\{$/
-    );
-    if (fnMatch) {
-      const [, fnName, rawParams] = fnMatch;
-      if (fnName === 'main') {
-        hasMainFn = true;
-        mainLine = origLine;
+    for (const line of statements) {
+      if (
+        /^using\s+namespace\s+std\s*;$/.test(line) ||
+        /^ios(_base)?::sync_with_stdio\s*\([^)]*\)\s*;$/.test(line) ||
+        /^cin\.tie\s*\([^)]*\)\s*;$/.test(line) ||
+        /^cout\.tie\s*\([^)]*\)\s*;$/.test(line)
+      ) {
+        continue;
       }
-      const params = splitTopLevelArgs(rawParams)
-        .filter(Boolean)
-        .map((p) => {
-          const tokens = p.replace(/&|\*/g, ' ').trim().split(/\s+/);
-          const pName = tokens[tokens.length - 1];
-          const pType = tokens.slice(0, -1).join(' ');
-          varTypes.set(pName, cppDefaultValue(pType).kind);
-          return pName;
-        });
-      pushLine(`function ${fnName}(${params.join(', ')}) {`, origLine);
-      continue;
-    }
 
-    // for (...) {
-    const forMatch = line.match(/^for\s*\((.+)\)\s*(\{?)$/);
-    if (forMatch) {
-      const [, inner, brace] = forMatch;
-      // Range-based for: `auto &x : vec` or `int x : vec`
-      const rangeMatch = inner.match(
-        /^(?:const\s+)?(?:auto|int|long\s+long|double|char|string|bool)\s*[&*]?\s*([A-Za-z_]\w*)\s*:\s*(.+)$/
+      // Function signature: `int main() {` or `int main()` (Allman style) or `int dfs(int u, int p) {`
+      const fnMatch = line.match(
+        /^(?:inline\s+)?(?:static\s+)?(?:unsigned\s+)?(?:long\s+long|long|int|double|float|bool|char|string|void|auto)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(\{?)$/
       );
-      if (rangeMatch) {
-        const [, varName, iterExpr] = rangeMatch;
+      if (fnMatch) {
+        const [, fnName, rawParams, openBrace] = fnMatch;
+        if (fnName === 'main') {
+          hasMainFn = true;
+          mainLine = origLine;
+        }
+        const params = splitTopLevelArgs(rawParams)
+          .filter(Boolean)
+          .map((p) => {
+            const tokens = p.replace(/&|\*/g, ' ').trim().split(/\s+/);
+            const pName = tokens[tokens.length - 1];
+            const pType = tokens.slice(0, -1).join(' ');
+            varTypes.set(pName, cppDefaultValue(pType).kind);
+            return pName;
+          });
+        pushLine(`function ${fnName}(${params.join(', ')})${openBrace ? ' {' : ''}`, origLine);
+        continue;
+      }
+
+      // for (...) { or for (...)
+      const forMatch = line.match(/^for\s*\((.+)\)\s*(\{?)$/);
+      if (forMatch) {
+        const [, inner, brace] = forMatch;
+        // Range-based for: `auto &x : vec` or `int x : vec`
+        const rangeMatch = inner.match(
+          /^(?:const\s+)?(?:auto|int|long\s+long|double|char|string|bool)\s*[&*]?\s*([A-Za-z_]\w*)\s*:\s*(.+)$/
+        );
+        if (rangeMatch) {
+          const [, varName, iterExpr] = rangeMatch;
+          pushLine(
+            `for (let ${varName} of ${translateCppExpr(iterExpr, varTypes)})${brace ? ' {' : ''}`,
+            origLine
+          );
+          continue;
+        }
+        const clauses = splitTopLevelArgs(inner, ';');
+        if (clauses.length === 3) {
+          const initClause = translateCppDeclarationInline(clauses[0], varTypes);
+          const condClause = translateCppExpr(translateCinExpr(clauses[1], varTypes), varTypes);
+          const incClause = translateCppExpr(clauses[2], varTypes);
+          pushLine(`for (${initClause}; ${condClause}; ${incClause})${brace ? ' {' : ''}`, origLine);
+          continue;
+        }
+      }
+
+      // pair<T1, T2> p = {a, b}; or pair<T1, T2> p;
+      const pairMatch = line.match(
+        /^(?:std::)?pair\s*<[^>]+>\s+([A-Za-z_]\w*)(?:\s*=\s*\{([^}]*)\}|\s*\(([^)]*)\))?\s*;$/
+      );
+      if (pairMatch) {
+        const [, name, braceInit, parenInit] = pairMatch;
+        const initRaw = braceInit ?? parenInit;
+        if (initRaw !== undefined) {
+          const parts = splitTopLevelArgs(initRaw);
+          const first = parts[0] ? translateCppExpr(parts[0], varTypes) : '0';
+          const second = parts[1] ? translateCppExpr(parts[1], varTypes) : '0';
+          pushLine(`let ${name} = { first: ${first}, second: ${second} };`, origLine);
+        } else {
+          pushLine(`let ${name} = { first: 0, second: 0 };`, origLine);
+        }
+        continue;
+      }
+
+      // 2D vector: vector<vector<int>> dp(n, vector<int>(m, val));
+      const vec2dMatch = line.match(
+        /^(?:std::)?vector\s*<\s*(?:std::)?vector\s*<([^>]+)>\s*>\s+([A-Za-z_]\w*)\s*\(\s*([^,]+)\s*,\s*(?:std::)?vector\s*<[^>]+>\s*\(\s*([^,)]+)(?:\s*,\s*([^)]+))?\)\s*\)\s*;$/
+      );
+      if (vec2dMatch) {
+        const [, innerType, name, rowsExpr, colsExpr, fillExpr] = vec2dMatch;
+        varTypes.set(name, 'arr');
+        const def = fillExpr
+          ? translateCppExpr(fillExpr, varTypes)
+          : cppDefaultValue(innerType).value;
         pushLine(
-          `for (let ${varName} of ${translateCppExpr(iterExpr, varTypes)}) ${brace}`,
+          `let ${name} = Array.from({ length: ${translateCppExpr(rowsExpr, varTypes)} }, () => Array(${translateCppExpr(colsExpr, varTypes)}).fill(${def}));`,
           origLine
         );
         continue;
       }
-      const clauses = splitTopLevelArgs(inner, ';');
-      if (clauses.length === 3) {
-        const initClause = translateCppDeclarationInline(clauses[0], varTypes);
-        const condClause = translateCppExpr(translateCinExpr(clauses[1], varTypes), varTypes);
-        const incClause = translateCppExpr(clauses[2], varTypes);
-        pushLine(`for (${initClause}; ${condClause}; ${incClause}) ${brace}`, origLine);
+
+      // 1D vector: vector<int> dp(T + 1, 0); or vector<int> a = {1, 2}; or vector<int> a;
+      const vec1dMatch = line.match(
+        /^(?:std::)?vector\s*<([^>]+)>\s+([A-Za-z_]\w*)(?:\s*\(([^)]+)\)|\s*=\s*\{([^}]*)\})?\s*;$/
+      );
+      if (vec1dMatch) {
+        const [, innerType, name, ctorArgs, initList] = vec1dMatch;
+        varTypes.set(name, 'arr');
+        if (ctorArgs !== undefined) {
+          const args = splitTopLevelArgs(ctorArgs);
+          const sizeJs = translateCppExpr(args[0], varTypes);
+          const fillJs =
+            args[1] !== undefined
+              ? translateCppExpr(args[1], varTypes)
+              : cppDefaultValue(innerType).value;
+          pushLine(`let ${name} = Array(${sizeJs}).fill(${fillJs});`, origLine);
+        } else if (initList !== undefined) {
+          const items = splitTopLevelArgs(initList).filter(Boolean).map((x) => translateCppExpr(x, varTypes));
+          pushLine(`let ${name} = [${items.join(', ')}];`, origLine);
+        } else {
+          pushLine(`let ${name} = [];`, origLine);
+        }
         continue;
       }
-    }
 
-    // 2D vector: vector<vector<int>> dp(n, vector<int>(m, val));
-    const vec2dMatch = line.match(
-      /^(?:std::)?vector\s*<\s*(?:std::)?vector\s*<([^>]+)>\s*>\s+([A-Za-z_]\w*)\s*\(\s*([^,]+)\s*,\s*(?:std::)?vector\s*<[^>]+>\s*\(\s*([^,)]+)(?:\s*,\s*([^)]+))?\)\s*\)\s*;$/
-    );
-    if (vec2dMatch) {
-      const [, innerType, name, rowsExpr, colsExpr, fillExpr] = vec2dMatch;
-      varTypes.set(name, 'arr');
-      const def = fillExpr
-        ? translateCppExpr(fillExpr, varTypes)
-        : cppDefaultValue(innerType).value;
-      pushLine(
-        `let ${name} = Array.from({ length: ${translateCppExpr(rowsExpr, varTypes)} }, () => Array(${translateCppExpr(colsExpr, varTypes)}).fill(${def}));`,
-        origLine
+      // C-style 1D/2D array: int dp[105] = {0}; or int g[10][10];
+      const arr2dMatch = line.match(
+        /^(?:int|long\s+long|double|bool|char|string)\s+([A-Za-z_]\w*)\s*\[([^\]]+)\]\s*\[([^\]]+)\](?:\s*=\s*\{[^;]*\})?\s*;$/
       );
-      continue;
-    }
-
-    // 1D vector: vector<int> dp(T + 1, 0); or vector<int> a = {1, 2}; or vector<int> a;
-    const vec1dMatch = line.match(
-      /^(?:std::)?vector\s*<([^>]+)>\s+([A-Za-z_]\w*)(?:\s*\(([^)]+)\)|\s*=\s*\{([^}]*)\})?\s*;$/
-    );
-    if (vec1dMatch) {
-      const [, innerType, name, ctorArgs, initList] = vec1dMatch;
-      varTypes.set(name, 'arr');
-      if (ctorArgs !== undefined) {
-        const args = splitTopLevelArgs(ctorArgs);
-        const sizeJs = translateCppExpr(args[0], varTypes);
-        const fillJs =
-          args[1] !== undefined
-            ? translateCppExpr(args[1], varTypes)
-            : cppDefaultValue(innerType).value;
-        pushLine(`let ${name} = Array(${sizeJs}).fill(${fillJs});`, origLine);
-      } else if (initList !== undefined) {
-        const items = splitTopLevelArgs(initList).filter(Boolean).map((x) => translateCppExpr(x, varTypes));
-        pushLine(`let ${name} = [${items.join(', ')}];`, origLine);
-      } else {
-        pushLine(`let ${name} = [];`, origLine);
+      if (arr2dMatch) {
+        const [, name, rExpr, cExpr] = arr2dMatch;
+        varTypes.set(name, 'arr');
+        pushLine(
+          `let ${name} = Array.from({ length: ${translateCppExpr(rExpr, varTypes)} }, () => Array(${translateCppExpr(cExpr, varTypes)}).fill(0));`,
+          origLine
+        );
+        continue;
       }
-      continue;
-    }
 
-    // C-style 1D/2D array: int dp[105] = {0}; or int g[10][10];
-    const arr2dMatch = line.match(
-      /^(?:int|long\s+long|double|bool|char|string)\s+([A-Za-z_]\w*)\s*\[([^\]]+)\]\s*\[([^\]]+)\](?:\s*=\s*\{[^;]*\})?\s*;$/
-    );
-    if (arr2dMatch) {
-      const [, name, rExpr, cExpr] = arr2dMatch;
-      varTypes.set(name, 'arr');
-      pushLine(
-        `let ${name} = Array.from({ length: ${translateCppExpr(rExpr, varTypes)} }, () => Array(${translateCppExpr(cExpr, varTypes)}).fill(0));`,
-        origLine
+      const arr1dMatch = line.match(
+        /^(?:int|long\s+long|double|bool|char|string)\s+([A-Za-z_]\w*)\s*\[([^\]]*)\](?:\s*=\s*\{([^}]*)\})?\s*;$/
       );
-      continue;
-    }
-
-    const arr1dMatch = line.match(
-      /^(?:int|long\s+long|double|bool|char|string)\s+([A-Za-z_]\w*)\s*\[([^\]]*)\](?:\s*=\s*\{([^}]*)\})?\s*;$/
-    );
-    if (arr1dMatch) {
-      const [, name, sizeExpr, initList] = arr1dMatch;
-      varTypes.set(name, 'arr');
-      if (initList !== undefined && !sizeExpr.trim()) {
-        const items = splitTopLevelArgs(initList).filter(Boolean).map((x) => translateCppExpr(x, varTypes));
-        pushLine(`let ${name} = [${items.join(', ')}];`, origLine);
-      } else {
-        const sz = sizeExpr.trim() ? translateCppExpr(sizeExpr, varTypes) : '0';
-        pushLine(`let ${name} = Array(${sz}).fill(0);`, origLine);
+      if (arr1dMatch) {
+        const [, name, sizeExpr, initList] = arr1dMatch;
+        varTypes.set(name, 'arr');
+        if (initList !== undefined) {
+          const items = splitTopLevelArgs(initList).filter(Boolean).map((x) => translateCppExpr(x, varTypes));
+          if (!sizeExpr.trim()) {
+            pushLine(`let ${name} = [${items.join(', ')}];`, origLine);
+          } else {
+            const sz = translateCppExpr(sizeExpr, varTypes);
+            if (items.length <= 1 && (items[0] === undefined || items[0] === '0')) {
+              pushLine(`let ${name} = Array(${sz}).fill(0);`, origLine);
+            } else {
+              pushLine(
+                `let ${name} = (() => { const __a = [${items.join(', ')}]; const __n = ${sz}; while (__a.length < __n) __a.push(0); return __a; })();`,
+                origLine
+              );
+            }
+          }
+        } else {
+          const sz = sizeExpr.trim() ? translateCppExpr(sizeExpr, varTypes) : '0';
+          pushLine(`let ${name} = Array(${sz}).fill(0);`, origLine);
+        }
+        continue;
       }
-      continue;
-    }
 
-    // stack / queue / deque / set / map declarations
-    const stlMatch = line.match(
-      /^(?:std::)?(stack|queue|deque|set|unordered_set|map|unordered_map)\s*<[^>]+>\s+([A-Za-z_]\w*)\s*;$/
-    );
-    if (stlMatch) {
-      const [, kind, name] = stlMatch;
-      varTypes.set(name, 'arr');
-      if (kind === 'map' || kind === 'unordered_map') {
-        pushLine(`let ${name} = {};`, origLine);
-      } else {
-        pushLine(`let ${name} = [];`, origLine);
+      // stack / queue / deque / set / map declarations
+      const stlMatch = line.match(
+        /^(?:std::)?(stack|queue|deque|set|unordered_set|map|unordered_map)\s*<[^>]+>\s+([A-Za-z_]\w*)\s*;$/
+      );
+      if (stlMatch) {
+        const [, kind, name] = stlMatch;
+        varTypes.set(name, 'arr');
+        if (kind === 'map' || kind === 'unordered_map') {
+          pushLine(`let ${name} = {};`, origLine);
+        } else {
+          pushLine(`let ${name} = [];`, origLine);
+        }
+        continue;
       }
-      continue;
-    }
 
-    // Typed scalar declarations: `int T, M;` or `long long ans = 0;`
-    const declStmtMatch = line.match(
-      /^(?:const\s+)?(?:unsigned\s+)?(long\s+long|long|int|double|float|bool|char|string|auto)\s+(.+);$/
-    );
-    if (declStmtMatch && !line.includes('(')) {
-      pushLine(`${translateCppDeclarationInline(line.slice(0, -1), varTypes)};`, origLine);
-      continue;
-    }
-    if (declStmtMatch) {
-      // Handle e.g. `int ans = max(a, b);`
-      pushLine(`${translateCppDeclarationInline(line.slice(0, -1), varTypes)};`, origLine);
-      continue;
-    }
+      // Typed scalar declarations: `int T, M;` or `long long ans = 0;` or `int a(1), b(2);`
+      const declStmtMatch = line.match(
+        /^(?:const\s+)?(?:unsigned\s+)?(long\s+long|long|int|double|float|bool|char|string|auto)\s+(.+);$/
+      );
+      if (declStmtMatch) {
+        pushLine(`${translateCppDeclarationInline(line.slice(0, -1), varTypes)};`, origLine);
+        continue;
+      }
 
-    // cout statement
-    if (/^(?:std::)?cout\s*<</.test(line)) {
-      pushLine(translateCoutStmt(line, varTypes), origLine);
-      continue;
-    }
+      // cout statement
+      if (/^(?:std::)?cout\s*<</.test(line)) {
+        pushLine(translateCoutStmt(line, varTypes), origLine);
+        continue;
+      }
 
-    // cin statement or general statement (may contain cin >> ... inside if/while!)
-    let jsStmt = translateCinExpr(line, varTypes);
-    jsStmt = translateCppExpr(jsStmt, varTypes);
-    pushLine(jsStmt, origLine);
+      // cin statement or general statement (may contain cin >> ... inside if/while!)
+      let jsStmt = translateCinExpr(line, varTypes);
+      jsStmt = translateCppExpr(jsStmt, varTypes);
+      pushLine(jsStmt, origLine);
+    }
   }
 
   if (hasMainFn) {
@@ -804,6 +1005,14 @@ function translateCppDeclarationInline(clause: string, varTypes: Map<string, Cpp
     if (eqIdx !== -1) {
       const name = part.slice(0, eqIdx).trim();
       const val = translateCppExpr(part.slice(eqIdx + 1), varTypes);
+      varTypes.set(name, def.kind);
+      return `${name} = ${val}`;
+    }
+    // Support C++ direct initialization `int a(5)`
+    const parenInitMatch = part.trim().match(/^([A-Za-z_]\w*)\s*\((.+)\)$/);
+    if (parenInitMatch) {
+      const name = parenInitMatch[1];
+      const val = translateCppExpr(parenInitMatch[2], varTypes);
       varTypes.set(name, def.kind);
       return `${name} = ${val}`;
     }

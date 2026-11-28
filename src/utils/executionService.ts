@@ -14,6 +14,7 @@ import {
 } from '../types/ideDebug';
 import { getActiveAiProfile } from './aiConfig';
 import { runCodeInSandbox, traceCodeInSandbox } from './codeSandbox';
+import { transpileSourceToJs, TranspileError } from './langTranspiler';
 import { compareSampleOutputs } from './sampleDiff';
 
 let cachedCapabilities: ExecCapabilities | null = null;
@@ -175,18 +176,41 @@ export const codeTransitExecutionProvider: ExecutionProvider = {
 
     // Fallback: isolated browser Web Worker sandbox
     if (compileOnly) {
-      return {
-        ok: true,
-        status: 'AC',
-        engine: 'browser-sandbox',
-        stdout: '',
-        stderr: '',
-        compileCommand: 'Browser Web Worker Syntax Check',
-        durationMs: 0,
-        exitCode: 0,
-        diagnostics: [],
-        caseResults: [],
-      };
+      try {
+        transpileSourceToJs(activeFile.content, lang);
+        return {
+          ok: true,
+          status: 'AC',
+          engine: 'browser-sandbox',
+          stdout: '',
+          stderr: '',
+          compileCommand: 'Browser Web Worker Syntax Check',
+          durationMs: 0,
+          exitCode: 0,
+          diagnostics: [],
+          caseResults: [],
+        };
+      } catch (err) {
+        const line = err instanceof TranspileError ? err.line : 1;
+        const msg = err instanceof Error ? err.message : 'Syntax error';
+        const stderr = `Line ${line}: ${msg}`;
+        return {
+          ok: false,
+          status: 'CE',
+          isCompileError: true,
+          engine: 'browser-sandbox',
+          stdout: '',
+          stderr,
+          compileStderr: stderr,
+          compileCommand: 'Browser Web Worker Syntax Check',
+          durationMs: 0,
+          exitCode: 1,
+          errorLine: line,
+          errorMessage: msg,
+          diagnostics: [{ file: activeFile.path, line, column: 1, severity: 'error', message: stderr }],
+          caseResults: [],
+        };
+      }
     }
 
     const caseResults: Array<{
@@ -198,6 +222,10 @@ export const codeTransitExecutionProvider: ExecutionProvider = {
       sanitizerFindings?: SanitizerFinding[];
     }> = [];
 
+    let firstErrorLine: number | undefined;
+    let firstErrorMessage: string | undefined;
+    let firstIsCompileError = false;
+
     for (const c of cases) {
       const r = await runCodeInSandbox(
         activeFile.content,
@@ -207,7 +235,7 @@ export const codeTransitExecutionProvider: ExecutionProvider = {
       );
       let status: ExecVerdictStatus = 'AC';
       if (!r.ok) {
-        status = r.exitCode === 124 ? 'TLE' : r.errorLine ? 'RE' : 'RE';
+        status = r.exitCode === 124 ? 'TLE' : r.isCompileError ? 'CE' : 'RE';
       } else if (typeof c.expectedOutput === 'string' && c.expectedOutput.trim().length > 0) {
         const diff = compareSampleOutputs(
           c.expectedOutput,
@@ -217,6 +245,11 @@ export const codeTransitExecutionProvider: ExecutionProvider = {
         );
         status = diff.matched ? 'AC' : 'WA';
       }
+      if (caseResults.length === 0) {
+        firstErrorLine = r.errorLine;
+        firstErrorMessage = r.errorMessage;
+        firstIsCompileError = Boolean(r.isCompileError);
+      }
       caseResults.push({
         id: c.id,
         status,
@@ -224,21 +257,37 @@ export const codeTransitExecutionProvider: ExecutionProvider = {
         stderr: r.stderr,
         durationMs: r.durationMs,
       });
+      if (r.isCompileError) break;
     }
 
     const first = caseResults[0];
+    const resolvedStatus: ExecVerdictStatus = firstIsCompileError ? 'CE' : first?.status || 'AC';
+    const hasDiagnostic =
+      first && (resolvedStatus === 'CE' || resolvedStatus === 'RE') && first.stderr;
+
     return {
       ok: Boolean(first && (first.status === 'AC' || first.status === 'WA')),
-      status: first?.status || 'AC',
+      status: resolvedStatus,
+      isCompileError: firstIsCompileError,
       engine: 'browser-sandbox',
       stdout: first?.stdout || '',
       stderr: first?.stderr || '',
+      compileStderr: firstIsCompileError ? first?.stderr : undefined,
       durationMs: first?.durationMs || 0,
-      exitCode: first?.status === 'RE' || first?.status === 'TLE' ? 1 : 0,
-      diagnostics:
-        first && first.status === 'RE' && first.stderr
-          ? [{ file: activeFile.path, line: 1, column: 1, severity: 'error', message: first.stderr }]
-          : [],
+      exitCode: resolvedStatus === 'CE' || resolvedStatus === 'RE' || resolvedStatus === 'TLE' ? 1 : 0,
+      errorLine: firstErrorLine,
+      errorMessage: firstErrorMessage,
+      diagnostics: hasDiagnostic
+        ? [
+            {
+              file: activeFile.path,
+              line: firstErrorLine || 1,
+              column: 1,
+              severity: 'error',
+              message: first.stderr,
+            },
+          ]
+        : [],
       caseResults,
     };
   },

@@ -159,8 +159,8 @@ function map(fn, arr) {
 }
 `;
 
-function buildWorkerShell(innerCode: string): string {
-  return `
+function buildWorkerShell(innerCode: string): { src: string; innerCodeStartLine: number } {
+  const prefix = `
 'use strict';
 const __post = self.postMessage.bind(self);
 // Block network/worker side-channels inside user execution scope
@@ -175,7 +175,9 @@ self.onmessage = function(ev) {
   const __t0 = performance.now();
   try {
     ${WORKER_PRELUDE}
-    ${innerCode}
+    `;
+  const innerCodeStartLine = prefix.split('\n').length;
+  const src = `${prefix}${innerCode}
     __post({ ok: true, stdout: __stdout, durationMs: Math.max(0, Math.round(performance.now() - __t0)), __steps: typeof __steps !== 'undefined' ? __steps : undefined, __truncated: typeof __truncated !== 'undefined' ? __truncated : false });
   } catch (err) {
     const msg = err && err.message ? String(err.message) : String(err);
@@ -192,6 +194,7 @@ self.onmessage = function(ev) {
   }
 };
 `;
+  return { src, innerCodeStartLine };
 }
 
 export async function runCodeInSandbox(
@@ -208,6 +211,8 @@ export async function runCodeInSandbox(
     const msg = err instanceof Error ? err.message : 'Syntax error';
     return {
       ok: false,
+      status: 'CE',
+      isCompileError: true,
       stdout: '',
       stderr: `Line ${line}: ${msg}`,
       durationMs: 0,
@@ -217,7 +222,7 @@ export async function runCodeInSandbox(
     };
   }
 
-  const workerSrc = buildWorkerShell(transpiled.jsCode);
+  const { src: workerSrc, innerCodeStartLine } = buildWorkerShell(transpiled.jsCode);
   const blob = new Blob([workerSrc], { type: 'application/javascript' });
   const blobUrl = URL.createObjectURL(blob);
 
@@ -232,6 +237,7 @@ export async function runCodeInSandbox(
       URL.revokeObjectURL(blobUrl);
       resolve({
         ok: false,
+        status: 'TLE',
         stdout: '',
         stderr: `Execution timed out after ${timeoutMs} ms (possible infinite loop).`,
         durationMs: timeoutMs,
@@ -250,24 +256,38 @@ export async function runCodeInSandbox(
         ok: boolean;
         stdout?: string;
         errorMessage?: string;
+        jsLine?: number;
         durationMs?: number;
       };
       if (data.ok) {
         resolve({
           ok: true,
+          status: 'AC',
           stdout: data.stdout ?? '',
           stderr: '',
           durationMs: data.durationMs ?? 0,
           exitCode: 0,
         });
       } else {
+        let errorLine: number | undefined;
+        if (typeof data.jsLine === 'number') {
+          const innerLine = data.jsLine - innerCodeStartLine + 1;
+          if (innerLine >= 1 && innerLine <= transpiled.lineMap.length) {
+            errorLine = transpiled.lineMap[innerLine - 1];
+          }
+        }
+        const errMsg = data.errorMessage || 'Runtime error';
+        const formattedStderr =
+          errorLine && !/^Line\s+\d+:/i.test(errMsg) ? `Line ${errorLine}: ${errMsg}` : errMsg;
         resolve({
           ok: false,
+          status: 'RE',
           stdout: data.stdout ?? '',
-          stderr: data.errorMessage || 'Runtime error',
+          stderr: formattedStderr,
           durationMs: data.durationMs ?? 0,
           exitCode: 1,
-          errorMessage: data.errorMessage || 'Runtime error',
+          errorLine,
+          errorMessage: errMsg,
         });
       }
     };
@@ -280,6 +300,7 @@ export async function runCodeInSandbox(
       URL.revokeObjectURL(blobUrl);
       resolve({
         ok: false,
+        status: 'RE',
         stdout: '',
         stderr: err.message || 'Worker execution error',
         durationMs: 0,
@@ -627,7 +648,7 @@ export async function traceCodeInSandbox(
     };
   }
 
-  const workerSrc = buildWorkerShell(`${DEBUG_TRACER_HELPERS}\n${instrumentedCode}\nconst __extraEvents = __traceEvents;`);
+  const { src: workerSrc } = buildWorkerShell(`${DEBUG_TRACER_HELPERS}\n${instrumentedCode}\nconst __extraEvents = __traceEvents;`);
   const blob = new Blob([workerSrc], { type: 'application/javascript' });
   const blobUrl = URL.createObjectURL(blob);
 

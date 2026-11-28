@@ -116,6 +116,7 @@ export interface IdeRunResult {
   compileCommand?: string;
   durationMs: number;
   exitCode: number | null;
+  isCompileError?: boolean;
   errorLine?: number;
   errorMessage?: string;
   diagnostics?: IdeDiagnostic[];
@@ -277,6 +278,7 @@ export interface IdeEditorSettings {
   showWhitespace: boolean;
   bracketPairColors: boolean;
   autoSave: boolean;
+  autoComplete?: boolean;
   density: 'compact' | 'standard' | 'comfortable';
 }
 

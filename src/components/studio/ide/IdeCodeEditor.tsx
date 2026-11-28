@@ -11,14 +11,19 @@ import {
   highlightWhitespace,
   keymap,
   lineNumbers,
+  tooltips,
 } from '@codemirror/view';
 import {
+  copyLineDown,
   defaultKeymap,
+  deleteLine,
   history,
   historyKeymap,
   indentWithTab,
   moveLineDown,
   moveLineUp,
+  selectLine,
+  toggleBlockComment,
   toggleComment,
 } from '@codemirror/commands';
 import {
@@ -30,7 +35,14 @@ import {
   indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
+import {
+  acceptCompletion,
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+  startCompletion,
+} from '@codemirror/autocomplete';
 import { Diagnostic, linter, lintGutter, setDiagnostics } from '@codemirror/lint';
 import { highlightSelectionMatches, openSearchPanel, searchKeymap, selectNextOccurrence } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
@@ -39,11 +51,11 @@ import { python } from '@codemirror/lang-python';
 import { javascript } from '@codemirror/lang-javascript';
 import { markdown } from '@codemirror/lang-markdown';
 import {
-  CPP_STL_COMPLETIONS,
   IDE_FONT_FAMILIES,
   IdeThemePreset,
   resolveIdeThemePreset,
 } from '../../../constants/ideThemes';
+import { createIdeCompletionSource } from '../../../utils/ideCompletions';
 import { DebugBreakpoint, IdeDiagnostic, IdeEditorSettings, IdeLanguage } from '../../../types/ideDebug';
 import { UIThemeMode } from '../../../types/workspace';
 
@@ -66,6 +78,7 @@ interface IdeCodeEditorProps {
   onRunCode?: () => void;
   onRunAllSamples?: () => void;
   onSave?: () => void;
+  onFormat?: () => void;
 }
 
 const setActiveDebugLineEffect = StateEffect.define<number | null>();
@@ -199,6 +212,7 @@ export const IdeCodeEditor: React.FC<IdeCodeEditorProps> = ({
   onRunCode,
   onRunAllSamples,
   onSave,
+  onFormat,
 }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -219,6 +233,7 @@ export const IdeCodeEditor: React.FC<IdeCodeEditorProps> = ({
     onRunCode,
     onRunAllSamples,
     onSave,
+    onFormat,
   });
   callbacksRef.current = {
     onChangeCode,
@@ -227,6 +242,7 @@ export const IdeCodeEditor: React.FC<IdeCodeEditorProps> = ({
     onRunCode,
     onRunAllSamples,
     onSave,
+    onFormat,
   };
 
   const activeBreakpointsRef = useRef<DebugBreakpoint[]>([]);
@@ -290,10 +306,54 @@ export const IdeCodeEditor: React.FC<IdeCodeEditorProps> = ({
           backgroundColor: theme.isDark ? '#161B26' : '#FFFFFF',
           color: theme.foreground,
           border: theme.isDark ? '1px solid rgba(255,255,255,0.16)' : '1px solid rgba(15,23,42,0.14)',
+          borderRadius: '6px',
+          boxShadow: theme.isDark
+            ? '0 10px 25px -5px rgba(0, 0, 0, 0.55)'
+            : '0 10px 25px -5px rgba(15, 23, 42, 0.14)',
+          zIndex: '60',
+          maxWidth: '420px',
+        },
+        '.cm-tooltip-autocomplete': {
+          minWidth: '240px',
+          maxWidth: '420px',
+          padding: '4px',
+        },
+        '.cm-tooltip-autocomplete > ul': {
+          fontFamily: IDE_FONT_FAMILIES[settings.fontFamily] || IDE_FONT_FAMILIES.jetbrains,
+          fontSize: '12px',
+          maxHeight: '240px',
+        },
+        '.cm-tooltip-autocomplete > ul > li': {
+          padding: '4px 8px',
+          borderRadius: '4px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '6px',
         },
         '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
           backgroundColor: theme.selection,
           color: theme.foreground,
+        },
+        '.cm-completionLabel': {
+          fontWeight: '500',
+        },
+        '.cm-completionMatchedText': {
+          color: theme.func,
+          textDecoration: 'none',
+          fontWeight: '700',
+        },
+        '.cm-completionDetail': {
+          marginLeft: 'auto',
+          paddingLeft: '12px',
+          fontSize: '11px',
+          opacity: '0.72',
+          fontStyle: 'normal',
+        },
+        '.cm-completionInfo': {
+          padding: '8px 10px',
+          fontSize: '12px',
+          lineHeight: '1.45',
+          maxWidth: '300px',
         },
         '.cm-foldPlaceholder': {
           backgroundColor: theme.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)',
@@ -320,19 +380,19 @@ export const IdeCodeEditor: React.FC<IdeCodeEditorProps> = ({
       { tag: tags.definition(tags.variableName), color: theme.foreground },
     ]);
 
-  const buildAutocompleteExt = (lang: IdeCodeEditorProps['language'], disabled: boolean) => {
-    if (disabled) return [];
-    const isCpp = ['c11', 'cpp11', 'cpp14', 'cpp17', 'cpp20', 'cpp23'].includes(lang);
+  const buildAutocompleteExt = (
+    lang: IdeCodeEditorProps['language'],
+    disabled: boolean,
+    enabledBySettings: boolean
+  ) => {
+    if (disabled || !enabledBySettings) return [];
+    const sources = createIdeCompletionSource(lang);
     return autocompletion({
-      override: isCpp
-        ? [
-            (ctx) => {
-              const word = ctx.matchBefore(/\w*/);
-              if (!word || (word.from === word.to && !ctx.explicit)) return null;
-              return { from: word.from, options: CPP_STL_COMPLETIONS };
-            },
-          ]
-        : undefined,
+      activateOnTyping: true,
+      activateOnTypingDelay: 80,
+      icons: true,
+      maxRenderedOptions: 25,
+      override: sources.length > 0 ? sources : undefined,
     });
   };
 
@@ -372,40 +432,71 @@ export const IdeCodeEditor: React.FC<IdeCodeEditorProps> = ({
         EditorState.allowMultipleSelections.of(true),
         activeDebugLineField,
         breakpointStateField,
+        tooltips({
+          position: 'fixed',
+          tooltipSpace: (view) => view.dom.getBoundingClientRect(),
+        }),
         linter(null),
         keymap.of([
-          ...defaultKeymap,
-          ...historyKeymap,
-          ...foldKeymap,
-          ...closeBracketsKeymap,
-          ...completionKeymap,
-          ...searchKeymap,
-          indentWithTab,
-          { key: 'Mod-d', run: selectNextOccurrence, preventDefault: true },
-          { key: 'Mod-/', run: toggleComment },
-          { key: 'Alt-ArrowUp', run: moveLineUp },
-          { key: 'Alt-ArrowDown', run: moveLineDown },
+          // Custom IDE & code shortcuts placed before defaultKeymap so Mod-Enter / Tab etc. are never shadowed
           {
             key: 'Mod-Enter',
             run: () => {
-              callbacksRef.current.onRunCode?.();
+              if (!callbacksRef.current.onRunCode) return false;
+              callbacksRef.current.onRunCode();
               return true;
             },
           },
           {
             key: 'Mod-Shift-Enter',
             run: () => {
-              callbacksRef.current.onRunAllSamples?.();
+              if (!callbacksRef.current.onRunAllSamples) return false;
+              callbacksRef.current.onRunAllSamples();
               return true;
             },
           },
           {
             key: 'Mod-s',
             run: () => {
-              callbacksRef.current.onSave?.();
+              if (!callbacksRef.current.onSave) return false;
+              callbacksRef.current.onSave();
               return true;
             },
           },
+          {
+            key: 'Shift-Alt-f',
+            run: (view) => {
+              if (callbacksRef.current.onFormat) {
+                callbacksRef.current.onFormat();
+                return true;
+              }
+              const cur = view.state.doc.toString();
+              const formatted = formatSourceCode(cur, language, settings.tabSize);
+              if (formatted !== cur) {
+                view.dispatch({ changes: { from: 0, to: cur.length, insert: formatted } });
+              }
+              return true;
+            },
+          },
+          { key: 'Alt-/', run: startCompletion, preventDefault: true },
+          { key: 'Ctrl-Space', run: startCompletion, preventDefault: true },
+          { key: 'Tab', run: acceptCompletion },
+          { key: 'Mod-d', run: selectNextOccurrence, preventDefault: true },
+          { key: 'Mod-Shift-d', run: copyLineDown, preventDefault: true },
+          { key: 'Mod-Shift-k', run: deleteLine, preventDefault: true },
+          { key: 'Mod-l', run: selectLine, preventDefault: true },
+          { key: 'Mod-/', run: toggleComment, preventDefault: true },
+          { key: 'Shift-Alt-a', run: toggleBlockComment, preventDefault: true },
+          { key: 'Alt-ArrowUp', run: moveLineUp },
+          { key: 'Alt-ArrowDown', run: moveLineDown },
+          { key: 'Mod-h', run: openSearchPanel, preventDefault: true },
+          ...completionKeymap,
+          ...closeBracketsKeymap,
+          ...searchKeymap,
+          ...historyKeymap,
+          ...foldKeymap,
+          ...defaultKeymap,
+          indentWithTab,
         ]),
         langComp.current.of(getLanguageExtension(language)),
         themeComp.current.of(buildCmTheme(resolvedTheme)),
@@ -413,7 +504,7 @@ export const IdeCodeEditor: React.FC<IdeCodeEditorProps> = ({
         indentComp.current.of(indentUnit.of(' '.repeat(settings.tabSize))),
         wrapComp.current.of(settings.wordWrap ? EditorView.lineWrapping : []),
         wsComp.current.of(settings.showWhitespace ? highlightWhitespace() : []),
-        acComp.current.of(buildAutocompleteExt(language, disableAutocompletion)),
+        acComp.current.of(buildAutocompleteExt(language, disableAutocompletion, settings.autoComplete !== false)),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             callbacksRef.current.onChangeCode(update.state.doc.toString());
@@ -452,10 +543,12 @@ export const IdeCodeEditor: React.FC<IdeCodeEditorProps> = ({
     view.dispatch({
       effects: [
         langComp.current.reconfigure(getLanguageExtension(language)),
-        acComp.current.reconfigure(buildAutocompleteExt(language, disableAutocompletion)),
+        acComp.current.reconfigure(
+          buildAutocompleteExt(language, disableAutocompletion, settings.autoComplete !== false)
+        ),
       ],
     });
-  }, [code, language, disableAutocompletion]);
+  }, [code, language, disableAutocompletion, settings.autoComplete]);
 
   // Sync theme, font, indent, wrap, whitespace
   useEffect(() => {

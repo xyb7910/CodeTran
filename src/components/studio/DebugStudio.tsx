@@ -13,6 +13,7 @@ import {
   Eye,
   FastForward,
   GitCompare,
+  Keyboard,
   Layers,
   Loader2,
   Play,
@@ -24,6 +25,7 @@ import {
   StepForward,
   Terminal,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import { Locale, ProgrammingLanguage, UIThemeMode, WorkspaceDocument } from '../../types/workspace';
@@ -41,10 +43,13 @@ import {
   IDE_STARTER_TEMPLATES,
 } from '../../constants/ideStarters';
 import { IDE_THEME_PRESETS, resolveIdeThemePreset } from '../../constants/ideThemes';
-import { getIdeFileExtension, normalizeIdeLanguage, toWorkspaceProgrammingLanguage } from '../../utils/ideProjectStorage';
+import { getIdeFileExtension, toWorkspaceProgrammingLanguage } from '../../utils/ideProjectStorage';
 import { traceCodeInSandbox } from '../../utils/codeSandbox';
 import { evaluateWatchExpression } from '../../utils/safeExprEvaluator';
 import { tokenizeCodeLine } from '../../utils/syntaxTokenizer';
+import { isTextInputTarget, matchesKeybinding } from '../../utils/ideShortcuts';
+import { IdeCodeEditor, formatSourceCode } from './ide/IdeCodeEditor';
+import { IdeShortcutsModal } from './ide/IdeDialogs';
 import { DataStructureVisualizer } from './debug/DataStructureVisualizer';
 import { StressTestPanel } from './debug/StressTestPanel';
 import { DataGeneratorPanel } from './debug/DataGeneratorPanel';
@@ -135,6 +140,8 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
   const [selectedFrameIdx, setSelectedFrameIdx] = useState<number>(0);
   const [inspectorTab, setInspectorTab] = useState<InspectorSubTab>('variables');
   const [editMode, setEditMode] = useState(false);
+  const [selectedLine, setSelectedLine] = useState<number | null>(null);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [newWatchExpr, setNewWatchExpr] = useState('');
   const [lastSanitizerResult, setLastSanitizerResult] = useState<IdeRunResult | null>(null);
 
@@ -313,51 +320,146 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
     setStepIndex(trace.steps.length - 1);
   }, [trace, stepIndex, shouldHitBreakpoint]);
 
+  const toggleBreakpoint = useCallback(
+    (line: number) => {
+      if (!activeFile) return;
+      onUpdateProject((prev) => {
+        const exists = prev.breakpoints.some(
+          (bp) => bp.line === line && (!bp.fileId || bp.fileId === activeFile.id)
+        );
+        return {
+          ...prev,
+          breakpoints: exists
+            ? prev.breakpoints.filter(
+                (bp) => !(bp.line === line && (!bp.fileId || bp.fileId === activeFile.id))
+              )
+            : [...prev.breakpoints, { line, fileId: activeFile.id, enabled: true }].sort(
+                (a, b) => a.line - b.line
+              ),
+        };
+      });
+    },
+    [activeFile, onUpdateProject]
+  );
+
+  const handleFormatDebugCode = useCallback(() => {
+    if (!activeFile) return;
+    const formatted = formatSourceCode(activeFile.content, activeFile.language, project.editorSettings.tabSize);
+    setTrace(null);
+    setStepIndex(0);
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: Date.now(),
+      files: prev.files.map((f) =>
+        f.id === activeFile.id ? { ...f, content: formatted, updatedAt: Date.now() } : f
+      ),
+    }));
+    onNotify(zh ? '代码格式化完成' : 'Formatted active file');
+  }, [activeFile, project.editorSettings.tabSize, onUpdateProject, onNotify, zh]);
+
+  const handleSaveDebugProject = useCallback(() => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      updatedAt: Date.now(),
+      files: prev.files.map((f) => (f.kind === 'file' ? { ...f, savedContent: f.content } : f)),
+    }));
+    onNotify(zh ? '已保存工程全部修改到本地缓存' : 'Project saved');
+  }, [onUpdateProject, onNotify, zh]);
+
   useEffect(() => {
-    if (activeTab !== 'debugger' && activeTab !== 'inspector') return;
+    const tabOrder: DebugWorkspaceTab[] = [
+      'debugger',
+      'inspector',
+      'trace',
+      'stress',
+      'generator',
+      'counterexamples',
+      'benchmark',
+      'memory',
+      'diff',
+    ];
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'F5') {
+      if (e.defaultPrevented) return;
+      if (matchesKeybinding(e, 'F1') || (e.key === '?' && e.shiftKey && !isTextInputTarget(e.target))) {
+        e.preventDefault();
+        setShowShortcutsModal((v) => !v);
+        return;
+      }
+      if (matchesKeybinding(e, 'Ctrl+E')) {
+        e.preventDefault();
+        setEditMode((v) => !v);
+        return;
+      }
+      if (matchesKeybinding(e, 'Shift+Alt+F')) {
+        e.preventDefault();
+        handleFormatDebugCode();
+        return;
+      }
+      if (matchesKeybinding(e, 'Ctrl+S')) {
+        e.preventDefault();
+        handleSaveDebugProject();
+        return;
+      }
+      for (let i = 0; i < tabOrder.length; i++) {
+        if (matchesKeybinding(e, `Alt+${i + 1}`)) {
+          e.preventDefault();
+          setActiveTab(tabOrder[i]);
+          return;
+        }
+      }
+
+      if (activeTab !== 'debugger' && activeTab !== 'inspector') return;
+      const inTextInput = isTextInputTarget(e.target);
+
+      if (matchesKeybinding(e, 'Ctrl+Enter / Ctrl+Shift+F5')) {
+        e.preventDefault();
+        void runDebugWithInput();
+      } else if (matchesKeybinding(e, 'Shift+F5')) {
+        e.preventDefault();
+        handleStopDebug();
+      } else if (matchesKeybinding(e, 'F5')) {
         e.preventDefault();
         if (!trace || trace.steps.length === 0) {
           void runDebugWithInput();
         } else {
           handleContinue();
         }
-      } else if (e.key === 'F10') {
+      } else if (matchesKeybinding(e, 'F9')) {
+        e.preventDefault();
+        const targetLine = selectedLine || currentStep?.line || 1;
+        toggleBreakpoint(targetLine);
+      } else if (matchesKeybinding(e, 'Shift+F10') || (!inTextInput && matchesKeybinding(e, 'Alt+ArrowLeft'))) {
+        e.preventDefault();
+        handleStepBack();
+      } else if (matchesKeybinding(e, 'F10')) {
         e.preventDefault();
         handleStepOver();
-      } else if (e.key === 'F11' && e.shiftKey) {
+      } else if (matchesKeybinding(e, 'Shift+F11')) {
         e.preventDefault();
         handleStepOut();
-      } else if (e.key === 'F11') {
+      } else if (matchesKeybinding(e, 'F11')) {
         e.preventDefault();
         handleStepInto();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, trace, runDebugWithInput, handleContinue, handleStepOver, handleStepOut, handleStepInto]);
-
-  const toggleBreakpoint = (line: number) => {
-    if (!activeFile) return;
-    onUpdateProject((prev) => {
-      const exists = prev.breakpoints.some(
-        (bp) => bp.line === line && (!bp.fileId || bp.fileId === activeFile.id)
-      );
-      return {
-        ...prev,
-        breakpoints: exists
-          ? prev.breakpoints.filter(
-              (bp) => !(bp.line === line && (!bp.fileId || bp.fileId === activeFile.id))
-            )
-          : [...prev.breakpoints, { line, fileId: activeFile.id, enabled: true }].sort(
-              (a, b) => a.line - b.line
-            ),
-      };
-    });
-  };
+  }, [
+    activeTab,
+    trace,
+    selectedLine,
+    currentStep?.line,
+    runDebugWithInput,
+    handleStopDebug,
+    handleContinue,
+    handleStepBack,
+    handleStepOver,
+    handleStepOut,
+    handleStepInto,
+    toggleBreakpoint,
+    handleFormatDebugCode,
+    handleSaveDebugProject,
+  ]);
 
   const handleSelectLanguage = (lang: IdeLanguage) => {
     if (!activeFile) return;
@@ -451,6 +553,16 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
           <span className="text-[11px] font-mono text-slate-500 hidden xl:inline">
             {project.name} · {capabilities?.gdbAvailable ? 'GDB Connected' : 'Sandbox Trace'}
           </span>
+
+          <button
+            type="button"
+            onClick={() => setShowShortcutsModal(true)}
+            title={zh ? '查看 Debug Studio 快捷键 (F1)' : 'Shortcuts Help (F1)'}
+            className="h-8 px-2.5 rounded-lg border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Keyboard className="w-3.5 h-3.5 text-amber-500" />
+            <span className="hidden sm:inline">{zh ? '快捷键' : 'Keys'}</span>
+          </button>
 
           <button
             type="button"
@@ -645,6 +757,7 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                   type="button"
                   disabled={tracing}
                   onClick={() => void runDebugWithInput()}
+                  title={hasSteps ? 'Restart Debug (Ctrl+Enter)' : 'Start Debug (F5)'}
                   className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   {tracing ? (
@@ -672,7 +785,7 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                   type="button"
                   disabled={!hasSteps || stepIndex <= 0}
                   onClick={handleStepBack}
-                  title={zh ? '单步后退' : 'Step Back'}
+                  title={zh ? '单步后退 (Shift+F10 / Alt+←)' : 'Step Back (Shift+F10)'}
                   className="h-8 px-2 rounded-lg border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-35 text-xs flex items-center gap-1 cursor-pointer"
                 >
                   <StepBack className="w-3.5 h-3.5" />
@@ -715,7 +828,7 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                   <button
                     type="button"
                     onClick={handleStopDebug}
-                    title={zh ? '停止调试' : 'Stop'}
+                    title={zh ? '停止调试 (Shift+F5)' : 'Stop (Shift+F5)'}
                     className="h-8 px-2 rounded-lg border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-xs flex items-center gap-1 cursor-pointer"
                   >
                     <Square className="w-3 h-3 fill-current" />
@@ -858,7 +971,17 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
 
                     <button
                       type="button"
+                      onClick={handleFormatDebugCode}
+                      title={zh ? '格式化代码 (Shift+Alt+F)' : 'Format Code (Shift+Alt+F)'}
+                      className="px-2 py-1 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <Wand2 className="w-3 h-3" />
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => setEditMode((v) => !v)}
+                      title={zh ? '切换编辑 / 断点视图 (Ctrl+E)' : 'Toggle Edit Mode (Ctrl+E)'}
                       className={`px-2.5 py-1 rounded border text-[11px] font-medium flex items-center gap-1 cursor-pointer shrink-0 ${
                         editMode
                           ? 'border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400'
@@ -872,28 +995,49 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                 </div>
 
                 {editMode && activeFile ? (
-                  <textarea
-                    aria-label={zh ? '调试源码编辑器' : 'Debug source editor'}
-                    value={activeFile.content}
-                    onChange={(e) => {
-                      const nextContent = e.target.value;
-                      setTrace(null);
-                      setStepIndex(0);
-                      onUpdateProject((prev) => ({
-                        ...prev,
-                        updatedAt: Date.now(),
-                        files: prev.files.map((f) =>
-                          f.id === activeFile.id ? { ...f, content: nextContent, updatedAt: Date.now() } : f
-                        ),
-                      }));
-                    }}
-                    spellCheck={false}
-                    style={{
-                      backgroundColor: resolvedCodeTheme.background,
-                      color: resolvedCodeTheme.foreground,
-                    }}
-                    className="flex-1 w-full p-4 font-mono text-[13px] leading-6 resize-none focus:outline-none"
-                  />
+                  <div className="flex-1 flex flex-col min-h-[360px]">
+                    <IdeCodeEditor
+                      fileId={`debug-${activeFile.id}`}
+                      filePath={activeFile.path}
+                      code={activeFile.content}
+                      language={activeFile.language}
+                      themeMode={themeMode}
+                      settings={project.editorSettings}
+                      diagnostics={
+                        trace && !trace.ok && trace.errorLine
+                          ? [
+                              {
+                                file: activeFile.path,
+                                line: trace.errorLine,
+                                column: 1,
+                                severity: 'error',
+                                message: trace.errorMessage || 'Trace error',
+                              },
+                            ]
+                          : []
+                      }
+                      breakpoints={fileBreakpoints}
+                      activeDebugLine={currentStep?.line || null}
+                      disableAutocompletion={
+                        project.contestConfig.mode === 'oi' && project.contestConfig.disableAi
+                      }
+                      onChangeCode={(nextContent) => {
+                        setTrace(null);
+                        setStepIndex(0);
+                        onUpdateProject((prev) => ({
+                          ...prev,
+                          updatedAt: Date.now(),
+                          files: prev.files.map((f) =>
+                            f.id === activeFile.id ? { ...f, content: nextContent, updatedAt: Date.now() } : f
+                          ),
+                        }));
+                      }}
+                      onToggleBreakpoint={toggleBreakpoint}
+                      onRunCode={() => void runDebugWithInput()}
+                      onSave={handleSaveDebugProject}
+                      onFormat={handleFormatDebugCode}
+                    />
+                  </div>
                 ) : (
                   <div
                     ref={codeContainerRef}
@@ -907,6 +1051,7 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                       const lineNum = idx + 1;
                       const bp = breakpointMap.get(lineNum);
                       const isActive = currentStep?.line === lineNum;
+                      const isSelected = selectedLine === lineNum;
                       const isErrLine = trace && !trace.ok && trace.errorLine === lineNum;
                       const tokens = tokenizeCodeLine(lineText, fileLanguage, resolvedCodeTheme);
 
@@ -916,18 +1061,25 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                           ref={(el) => {
                             lineRefs.current[lineNum] = el;
                           }}
+                          onClick={() => setSelectedLine(lineNum)}
                           style={{
                             backgroundColor: isErrLine
                               ? 'rgba(244, 63, 94, 0.16)'
                               : isActive
                                 ? 'rgba(245, 158, 11, 0.18)'
-                                : undefined,
+                                : isSelected
+                                  ? 'rgba(59, 130, 246, 0.12)'
+                                  : undefined,
                           }}
-                          className="flex items-stretch min-h-[24px] px-2 transition-colors hover:bg-slate-500/10"
+                          className="flex items-stretch min-h-[24px] px-2 transition-colors hover:bg-slate-500/10 cursor-pointer"
                         >
                           <button
                             type="button"
-                            onClick={() => toggleBreakpoint(lineNum)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedLine(lineNum);
+                              toggleBreakpoint(lineNum);
+                            }}
                             style={{
                               backgroundColor: resolvedCodeTheme.gutterBg,
                               color: isActive ? '#F59E0B' : resolvedCodeTheme.gutterText,
@@ -983,9 +1135,19 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                   </div>
                 )}
 
-                <div className="px-4 py-1.5 border-t border-slate-200 dark:border-white/10 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                <div className="px-4 py-1.5 border-t border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                   <span>
                     {fileBreakpoints.length} {zh ? '个断点' : 'breakpoints'}
+                    {selectedLine ? ` · Ln ${selectedLine}` : ''}
+                  </span>
+                  <span className="hidden sm:inline text-[10px]">
+                    {editMode
+                      ? zh
+                        ? 'Alt+/ 代码提示 · Ctrl+/ 注释 · Ctrl+D 多光标 · Ctrl+E 返回断点视图'
+                        : 'Alt+/ Hints · Ctrl+/ Comment · Ctrl+D Multi-cursor · Ctrl+E Breakpoints'
+                      : zh
+                        ? 'F5 运行/继续 · F9 断点 · F10/F11 单步 · Ctrl+E 改代码 · F1 快捷键'
+                        : 'F5 Run · F9 Breakpoint · F10/F11 Step · Ctrl+E Edit · F1 Keys'}
                   </span>
                   <span>
                     {codeLines.length} {zh ? '行' : 'lines'}
@@ -1321,6 +1483,14 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
             </div>
           )}
         </>
+      )}
+
+      {showShortcutsModal && (
+        <IdeShortcutsModal
+          zh={zh}
+          mode="debug"
+          onClose={() => setShowShortcutsModal(false)}
+        />
       )}
     </div>
   );

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Check, Command, RotateCcw, Server, Settings, Upload, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Command, Keyboard, RotateCcw, Server, Settings, Upload, X } from 'lucide-react';
 import { IDE_THEME_PRESETS, parseVsCodeThemeJson } from '../../../constants/ideThemes';
 import { ExecCapabilities, IdeEditorSettings } from '../../../types/ideDebug';
+import { DEBUG_SHORTCUT_GROUPS, IDE_SHORTCUT_GROUPS } from '../../../utils/ideShortcuts';
 import { parseProblemAuto } from '../../../utils/ojParser';
 
 interface IdeSettingsModalProps {
@@ -148,7 +149,7 @@ export const IdeSettingsModal: React.FC<IdeSettingsModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-200 dark:border-white/10">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-slate-200 dark:border-white/10">
             {[
               ['minimap', zh ? 'Minimap 缩略图' : 'Minimap'],
               ['wordWrap', zh ? '自动换行' : 'Word Wrap'],
@@ -167,6 +168,17 @@ export const IdeSettingsModal: React.FC<IdeSettingsModalProps> = ({
                 <span>{label}</span>
               </label>
             ))}
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.autoComplete !== false}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, autoComplete: e.target.checked })
+                }
+                className="rounded accent-blue-500"
+              />
+              <span>{zh ? '智能代码提示' : 'Code Hints'}</span>
+            </label>
           </div>
 
           {/* Import VS Code Theme JSON */}
@@ -400,3 +412,84 @@ export const IdeOjImportModal: React.FC<OjImportModalProps> = ({ zh, onImportPar
     </div>
   );
 };
+
+interface IdeShortcutsModalProps {
+  zh: boolean;
+  mode: 'ide' | 'debug';
+  onClose: () => void;
+}
+
+export const IdeShortcutsModal: React.FC<IdeShortcutsModalProps> = ({ zh, mode, onClose }) => {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const groups = mode === 'ide' ? IDE_SHORTCUT_GROUPS : DEBUG_SHORTCUT_GROUPS;
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#131822] shadow-2xl overflow-hidden text-xs"
+      >
+        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-white/10 flex items-center justify-between">
+          <div className="flex items-center gap-2 font-bold text-sm">
+            <Keyboard className="w-4 h-4 text-blue-500" />
+            <span>
+              {mode === 'ide'
+                ? zh
+                  ? 'IDE Studio 代码提示与快捷键速查'
+                  : 'IDE Studio Shortcuts & Code Hints'
+                : zh
+                  ? 'Debug Studio 调试与代码快捷键速查'
+                  : 'Debug Studio Keyboard Shortcuts'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 max-h-[75vh] overflow-y-auto space-y-5">
+          {groups.map((group) => (
+            <div key={group.titleEn} className="space-y-2">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                {zh ? group.titleZh : group.titleEn}
+              </h3>
+              <div className="divide-y divide-slate-200 dark:divide-white/10 border border-slate-200 dark:border-white/10 rounded-lg overflow-hidden">
+                {group.items.map((item) => (
+                  <div
+                    key={item.keys}
+                    className="px-3 py-2 flex items-center justify-between gap-3 bg-slate-50/50 dark:bg-white/[0.015]"
+                  >
+                    <span className="text-slate-700 dark:text-slate-200 font-medium">
+                      {zh ? item.labelZh : item.labelEn}
+                    </span>
+                    <kbd className="px-2 py-0.5 rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-[#1B2230] font-mono text-[11px] text-slate-700 dark:text-slate-200 shrink-0">
+                      {item.keys}
+                    </kbd>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+

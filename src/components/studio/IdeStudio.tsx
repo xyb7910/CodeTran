@@ -16,6 +16,7 @@ import {
   FlaskConical,
   FolderCog,
   History,
+  Keyboard,
   Loader2,
   Maximize2,
   Minimize2,
@@ -72,7 +73,9 @@ import {
   IdeCommandPaletteModal,
   IdeOjImportModal,
   IdeSettingsModal,
+  IdeShortcutsModal,
 } from './ide/IdeDialogs';
+import { isTextInputTarget, matchesKeybinding } from '../../utils/ideShortcuts';
 import { UserAIConfigStore } from '../../types/aiConfig';
 
 interface IdeStudioProps {
@@ -132,6 +135,7 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showOjModal, setShowOjModal] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [customKeybindings, setCustomKeybindings] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -585,23 +589,14 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
     window.addEventListener('mouseup', onUp);
   };
 
-  // Global IDE Ctrl+Shift+P Command Palette
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        setShowCommandPalette(true);
-      } else if (e.key === 'F9') {
-        e.preventDefault();
-        void handleCompileOrRun(false);
-      } else if (e.key === 'F8') {
-        e.preventDefault();
-        void handleCompileOrRun(true);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleCompileOrRun]);
+  const handleToggleSplitEditor = useCallback(() => {
+    onUpdateProject((prev) => ({
+      ...prev,
+      splitFileId: prev.splitFileId
+        ? null
+        : prev.files.find((f) => f.kind === 'file' && f.id !== prev.activeFileId)?.id || prev.activeFileId,
+    }));
+  }, [onUpdateProject]);
 
   const commands = useMemo(
     () => [
@@ -612,11 +607,55 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
       { id: 'stress', label: zh ? '启动自动对拍 (Stress Test)' : 'Open Stress Test', shortcut: 'Alt+S', run: () => onOpenDebuggerTab('stress') },
       { id: 'format', label: zh ? '格式化当前代码' : 'Format Active File', shortcut: 'Shift+Alt+F', run: handleFormatActive },
       { id: 'save', label: zh ? '保存工程与快照' : 'Save Project', shortcut: 'Ctrl+S', run: handleSaveAll },
+      { id: 'find', label: zh ? '在编辑器中查找与替换' : 'Find & Replace', shortcut: 'Ctrl+F', run: () => setSearchSignal((n) => n + 1) },
+      { id: 'toggleLeft', label: zh ? '切换左侧文件边栏' : 'Toggle Left Sidebar', shortcut: 'Ctrl+B', run: () => updateLayout({ showLeft: !project.layout.showLeft }) },
+      { id: 'toggleBottom', label: zh ? '切换底部控制台' : 'Toggle Bottom Console', shortcut: 'Ctrl+J', run: () => updateLayout({ showBottom: !project.layout.showBottom }) },
+      { id: 'toggleSplit', label: zh ? '切换左右分屏编辑' : 'Toggle Split Editor', shortcut: 'Ctrl+\\', run: handleToggleSplitEditor },
       { id: 'oj', label: zh ? '导入 OJ 题目与样例' : 'Import OJ Problem', shortcut: 'Alt+O', run: () => setShowOjModal(true) },
       { id: 'settings', label: zh ? '打开 IDE 设置与主题' : 'Open IDE Settings', shortcut: 'Ctrl+,', run: () => setShowSettingsModal(true) },
+      { id: 'shortcuts', label: zh ? '查看代码提示与快捷键速查' : 'Shortcuts Help', shortcut: 'F1', run: () => setShowShortcutsModal((v) => !v) },
     ],
-    [zh, handleCompileOrRun, executeTestCaseSubset, project.testCases, onOpenDebuggerTab, handleFormatActive, handleSaveAll]
+    [
+      zh,
+      handleCompileOrRun,
+      executeTestCaseSubset,
+      project.testCases,
+      project.layout.showLeft,
+      project.layout.showBottom,
+      updateLayout,
+      handleToggleSplitEditor,
+      onOpenDebuggerTab,
+      handleFormatActive,
+      handleSaveAll,
+    ]
   );
+
+  // Global IDE shortcuts (respecting customKeybindings and avoiding duplicate execution if CodeMirror handled it)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setShowCommandPalette(true);
+        return;
+      }
+      if (e.key === '?' && e.shiftKey && !isTextInputTarget(e.target)) {
+        e.preventDefault();
+        setShowShortcutsModal((v) => !v);
+        return;
+      }
+      for (const cmd of commands) {
+        const spec = customKeybindings[cmd.id] || cmd.shortcut;
+        if (matchesKeybinding(e, spec)) {
+          e.preventDefault();
+          cmd.run();
+          return;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [commands, customKeybindings]);
 
   const countdownRemaining = useMemo(() => {
     const start = project.contestConfig.countdownStartedAt;
@@ -769,7 +808,8 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
             ])}
             {renderMenuDropdown('help', zh ? '帮助' : 'Help', [
               { label: zh ? '检查执行能力探针' : 'Refresh Capabilities', onClick: onRefreshCapabilities },
-              { label: zh ? '快捷键与命令面板' : 'Shortcuts Palette', onClick: () => setShowCommandPalette(true) },
+              { label: zh ? '快捷键与代码提示速查 (F1)' : 'Shortcuts & Hints (F1)', onClick: () => setShowShortcutsModal(true) },
+              { label: zh ? '命令面板与键位绑定 (Ctrl+Shift+P)' : 'Command Palette', onClick: () => setShowCommandPalette(true) },
             ])}
           </div>
 
@@ -986,6 +1026,16 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
               <PanelRight className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowShortcutsModal(true)}
+            title={zh ? '快捷键与代码提示速查 (F1)' : 'Keyboard Shortcuts (F1)'}
+            className="h-7 px-2 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer flex items-center gap-1 text-[11px]"
+          >
+            <Keyboard className="w-3.5 h-3.5" />
+            <span className="hidden 2xl:inline">{zh ? '快捷键' : 'Keys'}</span>
+          </button>
 
           <button
             type="button"
@@ -1388,15 +1438,25 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
                       jumpToLineSignal={jumpSignal}
                       openSearchSignal={searchSignal}
                       disableAutocompletion={project.contestConfig.mode === 'oi' && project.contestConfig.disableAi}
-                      onChangeCode={(nextCode) =>
+                      onChangeCode={(nextCode) => {
+                        if (diagnostics.length > 0) {
+                          setDiagnostics((prev) =>
+                            prev.filter(
+                              (d) =>
+                                Boolean(d.file) &&
+                                !activeFile.path.endsWith(d.file) &&
+                                !d.file.endsWith(activeFile.name)
+                            )
+                          );
+                        }
                         onUpdateProject((p) => ({
                           ...p,
                           updatedAt: Date.now(),
                           files: p.files.map((f) =>
                             f.id === activeFile.id ? { ...f, content: nextCode, updatedAt: Date.now() } : f
                           ),
-                        }))
-                      }
+                        }));
+                      }}
                       onToggleBreakpoint={(line) =>
                         onUpdateProject((p) => {
                           const exists = p.breakpoints.some((b) => b.line === line);
@@ -1412,6 +1472,7 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
                       onRunCode={() => void handleCompileOrRun(false)}
                       onRunAllSamples={() => void executeTestCaseSubset(project.testCases)}
                       onSave={handleSaveAll}
+                      onFormat={handleFormatActive}
                     />
                   </div>
                 )}
@@ -1595,9 +1656,26 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
               <AlertTriangle className="w-3 h-3" /> {errWarnCounts.warnings}
             </span>
           </button>
-          <span className="text-slate-400">
-            {capabilities?.clangdAvailable ? 'clangd LSP Ready' : 'STL Snippets (No LSP)'}
-          </span>
+          <button
+            type="button"
+            onClick={() => setShowShortcutsModal(true)}
+            className="text-slate-500 dark:text-slate-400 hover:text-blue-500 cursor-pointer"
+            title={zh ? '点击查看全部快捷键与代码提示说明 (F1)' : 'View shortcuts & code hints (F1)'}
+          >
+            {capabilities?.clangdAvailable
+              ? 'clangd LSP Ready'
+              : project.contestConfig.mode === 'oi' && project.contestConfig.disableAi
+                ? zh
+                  ? 'OI 模式已禁用提示'
+                  : 'Hints Disabled (OI)'
+                : project.editorSettings.autoComplete === false
+                  ? zh
+                    ? '代码提示已关闭'
+                    : 'Hints Off'
+                  : zh
+                    ? '智能代码提示 · Alt+/'
+                    : 'Smart Hints · Alt+/'}
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 tabular-nums">
@@ -1699,6 +1777,14 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
             onNotify(zh ? `已导入题目及 ${samples.length} 组样例` : `Imported ${samples.length} samples`);
           }}
           onClose={() => setShowOjModal(false)}
+        />
+      )}
+
+      {showShortcutsModal && (
+        <IdeShortcutsModal
+          zh={zh}
+          mode="ide"
+          onClose={() => setShowShortcutsModal(false)}
         />
       )}
     </div>
