@@ -191,13 +191,26 @@ export async function exportStudioSingleNode(
   node: HTMLElement,
   config: StudioExportConfig
 ): Promise<void> {
-  const safeBase = (config.fileName || 'yanpb-algo-studio').replace(
-    /[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g,
-    '-'
-  );
+  const safeBase =
+    (config.fileName || 'yanpb-algo-studio')
+      .trim()
+      .replace(/\.(png|jpe?g|svg|webp|gif|html|json)$/i, '')
+      .replace(/[\\/:*?"<>|]+/g, '-')
+      .replace(/\s+/g, ' ')
+      .replace(/^-+|-+$/g, '')
+      .trim() || 'yanpb-algo-studio';
+  const rect = node.getBoundingClientRect();
+  const width = Math.ceil(Math.max(node.scrollWidth, node.offsetWidth, rect.width));
+  const height = Math.ceil(Math.max(node.scrollHeight, node.offsetHeight, rect.height));
   const opts = {
     pixelRatio: config.scale,
     cacheBust: true,
+    width: Math.max(1, width),
+    height: Math.max(1, height),
+    style: {
+      margin: '0',
+      transform: 'none',
+    },
     backgroundColor: config.transparent && config.format !== 'jpeg' ? undefined : '#0F141E',
     filter: (el: HTMLElement) => el?.dataset?.exportIgnore !== 'true',
   };

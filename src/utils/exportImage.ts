@@ -1,4 +1,4 @@
-import { toJpeg, toPng, toSvg } from 'html-to-image';
+import { toCanvas, toJpeg, toPng, toSvg } from 'html-to-image';
 
 export type ExportFormat = 'png' | 'svg' | 'jpeg';
 export type PaginationMode = 'single' | 'a4-pages';
@@ -9,6 +9,17 @@ export interface ExportOptions {
   transparent: boolean;
   fileName: string;
   pagination: PaginationMode;
+}
+
+export function sanitizeExportFileName(raw: string | undefined, fallback = 'yanpb-codetransit'): string {
+  const cleaned = (raw || '')
+    .trim()
+    .replace(/\.(png|jpe?g|svg|webp)$/i, '')
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/^-+|-+$/g, '')
+    .trim();
+  return cleaned || fallback;
 }
 
 function triggerDownload(dataUrl: string, filename: string): void {
@@ -29,18 +40,69 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+async function waitForPaintReady(): Promise<void> {
+  try {
+    if (document.fonts && 'ready' in document.fonts) {
+      await document.fonts.ready;
+    }
+  } catch {
+    // ignore font readiness errors
+  }
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
+}
+
+function getCaptureMetrics(node: HTMLElement): { width: number; height: number } {
+  const rect = node.getBoundingClientRect();
+  const width = Math.ceil(Math.max(node.scrollWidth, node.offsetWidth, rect.width));
+  const height = Math.ceil(Math.max(node.scrollHeight, node.offsetHeight, rect.height));
+  return {
+    width: Math.max(1, width),
+    height: Math.max(1, height),
+  };
+}
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const [header, base64] = dataUrl.split(',');
+  const mimeMatch = header.match(/data:([^;]+)/);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+  const binary = window.atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
 export async function exportNodeToImage(node: HTMLElement, options: ExportOptions): Promise<void> {
+  await waitForPaintReady();
+  const { width, height } = getCaptureMetrics(node);
+
   const baseOptions = {
     pixelRatio: options.scale,
     cacheBust: true,
-    backgroundColor: options.transparent && options.format !== 'jpeg' ? undefined : options.format === 'jpeg' ? '#0B0E14' : undefined,
+    width,
+    height,
+    style: {
+      margin: '0',
+      transform: 'none',
+      maxWidth: 'none',
+      maxHeight: 'none',
+    },
+    backgroundColor:
+      options.transparent && options.format !== 'jpeg'
+        ? undefined
+        : options.format === 'jpeg'
+          ? '#0B0E14'
+          : undefined,
     filter: (el: HTMLElement) => {
       if (el?.dataset?.exportIgnore === 'true') return false;
       return true;
     },
   };
 
-  const safeBaseName = (options.fileName || 'yanpb-codetransit').replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '-');
+  const safeBaseName = sanitizeExportFileName(options.fileName, 'yanpb-codetransit');
 
   if (options.format === 'svg') {
     const dataUrl = await toSvg(node, baseOptions);
@@ -91,21 +153,62 @@ export async function exportNodeToImage(node: HTMLElement, options: ExportOption
   }
 }
 
-export async function copyNodeImageToClipboard(node: HTMLElement, scale: 1 | 2 | 3 | 4 = 2): Promise<boolean> {
+export async function copyNodeImageToClipboard(
+  node: HTMLElement,
+  scale: 1 | 2 | 3 | 4 = 2
+): Promise<boolean> {
   try {
-    const dataUrl = await toPng(node, {
+    if (!navigator.clipboard || !('write' in navigator.clipboard)) {
+      return false;
+    }
+
+    await waitForPaintReady();
+    const { width, height } = getCaptureMetrics(node);
+
+    const canvas = await toCanvas(node, {
       pixelRatio: scale,
       cacheBust: true,
+      width,
+      height,
+      style: {
+        margin: '0',
+        transform: 'none',
+        maxWidth: 'none',
+        maxHeight: 'none',
+      },
       filter: (el: HTMLElement) => el?.dataset?.exportIgnore !== 'true',
     });
-    const res = await fetch(dataUrl);
-    const blob = await res.blob();
-    if (navigator.clipboard && 'write' in navigator.clipboard) {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      return true;
-    }
-    return false;
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      if (canvas.toBlob) {
+        canvas.toBlob(
+          (b) => {
+            if (b && b.size > 0) {
+              resolve(b);
+            } else {
+              try {
+                resolve(dataUrlToBlob(canvas.toDataURL('image/png')));
+              } catch (err) {
+                reject(err);
+              }
+            }
+          },
+          'image/png',
+          1
+        );
+      } else {
+        try {
+          resolve(dataUrlToBlob(canvas.toDataURL('image/png')));
+        } catch (err) {
+          reject(err);
+        }
+      }
+    });
+
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return true;
   } catch {
     return false;
   }
 }
+

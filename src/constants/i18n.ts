@@ -8,6 +8,7 @@ export const TRANSLATIONS = {
     navIdeStudio: 'IDE Studio',
     navDebugStudio: 'Debug Studio',
     navTemplates: '画布模板',
+    navTextRecognize: '文本识别',
     navTransit: '中转',
     navRepo: '算法题库',
     guideBtn: '使用指引',
@@ -108,6 +109,8 @@ export const TRANSLATIONS = {
       previewTitle: '实时导出预览',
       downloadNow: '下载图片',
       copyClipboard: '复制到剪贴板',
+      copyFailed: '复制失败，请检查剪贴板权限或点击下载图片',
+      fileName: '自定义图片名称',
       exporting: '正在生成高清图片...',
     },
     transitModal: {
@@ -178,6 +181,7 @@ export const TRANSLATIONS = {
     navIdeStudio: 'IDE Studio',
     navDebugStudio: 'Debug Studio',
     navTemplates: 'Templates',
+    navTextRecognize: 'Recognize',
     navTransit: 'Transit',
     navRepo: 'Repository',
     guideBtn: 'Guide',
@@ -278,6 +282,8 @@ export const TRANSLATIONS = {
       previewTitle: 'Live Export Preview',
       downloadNow: 'Download Image',
       copyClipboard: 'Copy Image',
+      copyFailed: 'Copy failed. Check clipboard permission or download instead.',
+      fileName: 'Custom Image Name',
       exporting: 'Rendering high-DPI output...',
     },
     transitModal: {

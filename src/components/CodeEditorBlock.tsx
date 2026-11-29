@@ -3,7 +3,7 @@ import { EditorState, Compartment, RangeSetBuilder, StateEffect, StateField } fr
 import { Decoration, DecorationSet, EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { tags } from '@lezer/highlight';
+import { highlightCode, tagHighlighter, tags } from '@lezer/highlight';
 import { cpp } from '@codemirror/lang-cpp';
 import { python } from '@codemirror/lang-python';
 import { java } from '@codemirror/lang-java';
@@ -26,6 +26,13 @@ import {
   ArrowRight,
   MessageSquare,
   Layers,
+  Scissors,
+  ClipboardPaste,
+  SquareDashed,
+  Hash,
+  Sparkles,
+  CheckSquare,
+  ScanText,
 } from 'lucide-react';
 import {
   CanvasStyleConfig,
@@ -39,6 +46,7 @@ import {
 import { CARBON_LANGUAGES, CARBON_THEMES, CarbonSyntaxTheme, HIGHLIGHT_COLORS } from '../constants/carbon';
 import { getTranslations } from '../constants/i18n';
 import { relocateCodeAnnotations } from '../utils/annotations';
+import { detectProgrammingLanguage, recognizeStructuredText } from '../utils/textAutoRecognizer';
 
 interface CodeEditorBlockProps {
   data: CodeBlockData;
@@ -47,6 +55,8 @@ interface CodeEditorBlockProps {
   exportMode?: boolean;
   readOnly?: boolean;
   onChange: (next: CodeBlockData) => void;
+  onNotify?: (message: string) => void;
+  onOpenTextRecognize?: (initialText: string) => void;
 }
 
 const setDecorationsEffect = StateEffect.define<{
@@ -276,6 +286,269 @@ function buildCarbonThemeExtension(theme: CarbonSyntaxTheme, fontSize: number, l
   return [editorTheme, syntaxHighlighting(highlightStyle)];
 }
 
+const STATIC_HIGHLIGHTER = tagHighlighter([
+  { tag: tags.comment, class: 'comment' },
+  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.moduleKeyword], class: 'keyword' },
+  { tag: [tags.string, tags.special(tags.string)], class: 'string' },
+  { tag: [tags.number, tags.bool, tags.null], class: 'number' },
+  { tag: [tags.typeName, tags.className, tags.namespace], class: 'type' },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], class: 'function' },
+  { tag: tags.operator, class: 'operator' },
+  { tag: [tags.variableName, tags.definition(tags.variableName)], class: 'variable' },
+  { tag: tags.propertyName, class: 'property' },
+  { tag: tags.punctuation, class: 'punctuation' },
+]);
+
+function getTokenStyle(theme: CarbonSyntaxTheme, tokenKey: string): React.CSSProperties {
+  switch (tokenKey) {
+    case 'comment':
+      return { color: theme.tokens.comment, fontStyle: 'italic' };
+    case 'keyword':
+      return { color: theme.tokens.keyword };
+    case 'string':
+      return { color: theme.tokens.string };
+    case 'number':
+      return { color: theme.tokens.number };
+    case 'type':
+      return { color: theme.tokens.type };
+    case 'function':
+      return { color: theme.tokens.function };
+    case 'operator':
+      return { color: theme.tokens.operator };
+    case 'variable':
+      return { color: theme.tokens.variable };
+    case 'property':
+      return { color: theme.tokens.property };
+    case 'punctuation':
+      return { color: theme.tokens.punctuation };
+    default:
+      return { color: theme.foreground };
+  }
+}
+
+interface StaticTokenSpan {
+  text: string;
+  tokenKey: string;
+  rangeColor?: HighlightColor;
+}
+
+function splitLineTokensByRanges(
+  tokens: Array<{ text: string; tokenKey: string }>,
+  ranges: Array<{ colStart: number; colEnd: number; color: HighlightColor }>
+): StaticTokenSpan[] {
+  if (ranges.length === 0) {
+    return tokens;
+  }
+  const result: StaticTokenSpan[] = [];
+  let cursor = 0;
+  for (const tok of tokens) {
+    const tokStart = cursor;
+    const tokEnd = cursor + tok.text.length;
+    cursor = tokEnd;
+
+    const boundaries = new Set<number>([tokStart, tokEnd]);
+    for (const r of ranges) {
+      if (r.colStart > tokStart && r.colStart < tokEnd) boundaries.add(r.colStart);
+      if (r.colEnd > tokStart && r.colEnd < tokEnd) boundaries.add(r.colEnd);
+    }
+    const sorted = Array.from(boundaries).sort((a, b) => a - b);
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const segStart = sorted[i];
+      const segEnd = sorted[i + 1];
+      const text = tok.text.slice(segStart - tokStart, segEnd - tokStart);
+      if (!text) continue;
+      const matched = ranges.find((r) => segStart >= r.colStart && segEnd <= r.colEnd);
+      result.push({
+        text,
+        tokenKey: tok.tokenKey,
+        rangeColor: matched?.color,
+      });
+    }
+  }
+  return result;
+}
+
+type LineCommentSyntax =
+  | { kind: 'line'; prefix: string }
+  | { kind: 'wrap'; open: string; close: string };
+
+function getLineCommentSyntax(lang: ProgrammingLanguage): LineCommentSyntax {
+  switch (lang) {
+    case 'python':
+      return { kind: 'line', prefix: '#' };
+    case 'sql':
+      return { kind: 'line', prefix: '--' };
+    case 'html':
+    case 'markdown':
+      return { kind: 'wrap', open: '<!--', close: '-->' };
+    case 'css':
+      return { kind: 'wrap', open: '/*', close: '*/' };
+    default:
+      return { kind: 'line', prefix: '//' };
+  }
+}
+
+function getLineCommentPrefix(lang: ProgrammingLanguage): string {
+  const syntax = getLineCommentSyntax(lang);
+  return syntax.kind === 'line' ? syntax.prefix : `${syntax.open} ... ${syntax.close}`;
+}
+
+function toggleLineCommentsInView(view: EditorView, lang: ProgrammingLanguage): boolean {
+  if (view.state.readOnly) return false;
+
+  const doc = view.state.doc;
+  const lineNumbersSet = new Set<number>();
+  for (const range of view.state.selection.ranges) {
+    const startLine = doc.lineAt(range.from).number;
+    const endPos =
+      range.to > range.from && doc.lineAt(range.to).from === range.to ? range.to - 1 : range.to;
+    const endLine = doc.lineAt(endPos).number;
+    for (let ln = startLine; ln <= endLine; ln++) {
+      lineNumbersSet.add(ln);
+    }
+  }
+
+  const targetLines = Array.from(lineNumbersSet)
+    .sort((a, b) => a - b)
+    .map((ln) => doc.line(ln));
+
+  if (targetLines.length === 0) return false;
+
+  const syntax = getLineCommentSyntax(lang);
+  const nonEmpty = targetLines.filter((l) => l.text.trim().length > 0);
+  const changes: Array<{ from: number; to: number; insert: string }> = [];
+
+  if (syntax.kind === 'line') {
+    const { prefix } = syntax;
+    const allCommented =
+      nonEmpty.length > 0
+        ? nonEmpty.every((l) => l.text.trimStart().startsWith(prefix))
+        : targetLines.length === 1 && targetLines[0].text.trimStart().startsWith(prefix);
+
+    if (allCommented) {
+      for (const l of targetLines) {
+        const leadingWsLen = l.text.length - l.text.trimStart().length;
+        if (!l.text.slice(leadingWsLen).startsWith(prefix)) continue;
+        const removeLen =
+          l.text[leadingWsLen + prefix.length] === ' ' ? prefix.length + 1 : prefix.length;
+        changes.push({
+          from: l.from + leadingWsLen,
+          to: l.from + leadingWsLen + removeLen,
+          insert: '',
+        });
+      }
+    } else if (nonEmpty.length > 0) {
+      const minIndent = Math.min(
+        ...nonEmpty.map((l) => {
+          const m = l.text.match(/^\s*/);
+          return m ? m[0].length : 0;
+        })
+      );
+      for (const l of nonEmpty) {
+        changes.push({
+          from: l.from + minIndent,
+          to: l.from + minIndent,
+          insert: `${prefix} `,
+        });
+      }
+    } else {
+      for (const l of targetLines) {
+        changes.push({
+          from: l.from + l.text.length,
+          to: l.from + l.text.length,
+          insert: `${prefix} `,
+        });
+      }
+    }
+
+    if (changes.length === 0) return false;
+    const singleEmptyCursor =
+      !allCommented && nonEmpty.length === 0 && targetLines.length === 1 && view.state.selection.main.empty
+        ? { anchor: targetLines[0].from + targetLines[0].text.length + prefix.length + 1 }
+        : undefined;
+    view.dispatch({
+      changes,
+      ...(singleEmptyCursor ? { selection: singleEmptyCursor } : {}),
+      userEvent: allCommented ? 'delete' : 'input',
+    });
+    return true;
+  }
+
+  const { open, close } = syntax;
+  const allWrapped =
+    nonEmpty.length > 0 &&
+    nonEmpty.every((l) => {
+      const trimmed = l.text.trim();
+      return trimmed.startsWith(open) && trimmed.endsWith(close) && trimmed.length >= open.length + close.length;
+    });
+
+  if (allWrapped) {
+    for (const l of nonEmpty) {
+      const leadingWsLen = l.text.length - l.text.trimStart().length;
+      const trailingWsLen = l.text.length - l.text.trimEnd().length;
+      const innerStart = leadingWsLen + open.length;
+      const innerEnd = l.text.length - trailingWsLen - close.length;
+      if (innerEnd < innerStart) continue;
+      let inner = l.text.slice(innerStart, innerEnd);
+      if (inner.startsWith(' ')) inner = inner.slice(1);
+      if (inner.endsWith(' ')) inner = inner.slice(0, -1);
+      changes.push({
+        from: l.from + leadingWsLen,
+        to: l.from + l.text.length - trailingWsLen,
+        insert: inner,
+      });
+    }
+  } else if (nonEmpty.length > 0) {
+    for (const l of nonEmpty) {
+      const leadingWsLen = l.text.length - l.text.trimStart().length;
+      const trailingWsLen = l.text.length - l.text.trimEnd().length;
+      const trimmed = l.text.slice(leadingWsLen, l.text.length - trailingWsLen);
+      changes.push({
+        from: l.from + leadingWsLen,
+        to: l.from + l.text.length - trailingWsLen,
+        insert: `${open} ${trimmed} ${close}`,
+      });
+    }
+  } else {
+    for (const l of targetLines) {
+      changes.push({
+        from: l.from + l.text.length,
+        to: l.from + l.text.length,
+        insert: `${open}  ${close}`,
+      });
+    }
+  }
+
+  if (changes.length === 0) return false;
+  const singleEmptyWrapCursor =
+    !allWrapped && nonEmpty.length === 0 && targetLines.length === 1 && view.state.selection.main.empty
+      ? { anchor: targetLines[0].from + targetLines[0].text.length + open.length + 1 }
+      : undefined;
+  view.dispatch({
+    changes,
+    ...(singleEmptyWrapCursor ? { selection: singleEmptyWrapCursor } : {}),
+    userEvent: allWrapped ? 'delete' : 'input',
+  });
+  return true;
+}
+
+interface CodeSelectionState {
+  from: number;
+  to: number;
+  hasSelection: boolean;
+  selectedText: string;
+  lineStart: number;
+  lineEnd: number;
+  colStart: number;
+  colEnd: number;
+  lineText: string;
+}
+
+interface CodeContextMenuState extends CodeSelectionState {
+  x: number;
+  y: number;
+}
+
 export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
   data,
   canvasStyle,
@@ -283,10 +556,15 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
   exportMode = false,
   readOnly = false,
   onChange,
+  onNotify,
+  onOpenTextRecognize,
 }) => {
   const t = getTranslations(locale);
+  const zh = locale === 'zh-CN';
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const annInputRef = useRef<HTMLInputElement | null>(null);
   const dataRef = useRef(data);
   dataRef.current = data;
 
@@ -297,13 +575,19 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
 
   const [copiedRaw, setCopiedRaw] = useState(false);
   const [showAnnotator, setShowAnnotator] = useState(false);
-  const [selInfo, setSelInfo] = useState<{ lineStart: number; lineEnd: number; colStart: number; colEnd: number; lineText: string }>({
+  const [dismissedAutoHintKey, setDismissedAutoHintKey] = useState('');
+  const [selInfo, setSelInfo] = useState<CodeSelectionState>({
+    from: 0,
+    to: 0,
+    hasSelection: false,
+    selectedText: '',
     lineStart: 1,
     lineEnd: 1,
     colStart: 0,
     colEnd: 0,
     lineText: '',
   });
+  const [contextMenu, setContextMenu] = useState<CodeContextMenuState | null>(null);
   const [newAnnType, setNewAnnType] = useState<CodeAnnotationType>('line');
   const [newAnnColor, setNewAnnColor] = useState<HighlightColor>('blue');
   const [newAnnTitle, setNewAnnTitle] = useState('');
@@ -314,15 +598,51 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
     [canvasStyle.syntaxTheme]
   );
 
-  // Initialize CodeMirror instance
+  // Static full-document lines for exportMode (avoids CodeMirror viewport virtualization so 100% of lines render)
+  const staticHighlightedLines = useMemo(() => {
+    if (!exportMode) return [];
+    const lines: Array<Array<{ text: string; tokenKey: string }>> = [[]];
+    try {
+      const langSupport = getLanguageExtension(data.language);
+      const tree = langSupport.language.parser.parse(data.code);
+      highlightCode(
+        data.code,
+        tree,
+        STATIC_HIGHLIGHTER,
+        (text, tokenKey) => {
+          lines[lines.length - 1].push({ text, tokenKey });
+        },
+        () => {
+          lines.push([]);
+        }
+      );
+    } catch {
+      for (const rawLine of data.code.split('\n')) {
+        lines[lines.length - 1].push({ text: rawLine, tokenKey: '' });
+        lines.push([]);
+      }
+      lines.pop();
+    }
+    return lines;
+  }, [exportMode, data.code, data.language]);
+
+  // Initialize CodeMirror instance (only in interactive mode)
   useEffect(() => {
-    if (!editorHostRef.current) return;
+    if (exportMode || !editorHostRef.current) return;
 
     const state = EditorState.create({
       doc: data.code,
       extensions: [
         history(),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
+        keymap.of([
+          {
+            key: 'Mod-/',
+            preventDefault: true,
+            run: (view) => toggleLineCommentsInView(view, dataRef.current.language),
+          },
+          ...defaultKeymap,
+          ...historyKeymap,
+        ]),
         annotationField,
         langCompartment.of(getLanguageExtension(data.language)),
         themeCompartment.of(
@@ -342,6 +662,10 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
             const startLine = update.state.doc.lineAt(sel.from);
             const endLine = update.state.doc.lineAt(sel.to);
             setSelInfo({
+              from: sel.from,
+              to: sel.to,
+              hasSelection: !sel.empty,
+              selectedText: sel.empty ? '' : update.state.sliceDoc(sel.from, sel.to),
               lineStart: startLine.number,
               lineEnd: endLine.number,
               colStart: sel.from - startLine.from,
@@ -381,7 +705,7 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
       view.destroy();
       viewRef.current = null;
     };
-  }, []);
+  }, [exportMode]);
 
   // Sync external code changes (e.g. template load, transit load)
   useEffect(() => {
@@ -431,6 +755,65 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
     readOnly,
   ]);
 
+  // Close right-click context menu on outside click / Escape / scroll
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handleMouseDown = (ev: MouseEvent) => {
+      if (contextMenuRef.current && !contextMenuRef.current.contains(ev.target as Node)) {
+        setContextMenu(null);
+      }
+    };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setContextMenu(null);
+    };
+    const handleScroll = () => setContextMenu(null);
+    window.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleScroll, true);
+    return () => {
+      window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleScroll, true);
+    };
+  }, [contextMenu]);
+
+  const handleEditorContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (exportMode) return;
+    const view = viewRef.current;
+    if (!view) return;
+    e.preventDefault();
+
+    let sel = view.state.selection.main;
+    if (sel.empty) {
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+      if (pos !== null) {
+        view.dispatch({ selection: { anchor: pos } });
+        sel = view.state.selection.main;
+      }
+    }
+
+    const startLine = view.state.doc.lineAt(sel.from);
+    const endLine = view.state.doc.lineAt(sel.to);
+    const nextSel: CodeSelectionState = {
+      from: sel.from,
+      to: sel.to,
+      hasSelection: !sel.empty,
+      selectedText: sel.empty ? '' : view.state.sliceDoc(sel.from, sel.to),
+      lineStart: startLine.number,
+      lineEnd: endLine.number,
+      colStart: sel.from - startLine.from,
+      colEnd: sel.to - endLine.from,
+      lineText: startLine.text.trim(),
+    };
+    setSelInfo(nextSel);
+
+    const menuW = 264;
+    const menuH = 380;
+    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuW - 10));
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuH - 10));
+    setContextMenu({ ...nextSel, x, y });
+  };
+
   const handleCopyRaw = async () => {
     try {
       await navigator.clipboard.writeText(data.code);
@@ -451,6 +834,39 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
     a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const addQuickAnnotation = (
+    type: CodeAnnotationType,
+    color: HighlightColor,
+    sel: CodeSelectionState,
+    text?: string
+  ) => {
+    const lines = data.code.split('\n');
+    const fp = lines[sel.lineStart - 1]?.trim() || sel.lineText;
+    const newItem: CodeAnnotation = {
+      id: `ca-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      type,
+      lineStart: sel.lineStart,
+      lineEnd: sel.lineEnd,
+      colStart: type === 'range' ? sel.colStart : undefined,
+      colEnd: type === 'range' ? sel.colEnd : undefined,
+      lineFingerprint: fp,
+      color,
+      text:
+        text ??
+        (type === 'range' && sel.selectedText
+          ? sel.selectedText.slice(0, 32)
+          : zh
+            ? `第 ${sel.lineStart}${sel.lineEnd > sel.lineStart ? `–${sel.lineEnd}` : ''} 行重点`
+            : `Focus L${sel.lineStart}${sel.lineEnd > sel.lineStart ? `-${sel.lineEnd}` : ''}`),
+      status: 'anchored',
+    };
+    onChange({
+      ...data,
+      annotations: [...data.annotations, newItem],
+    });
+    return newItem;
   };
 
   const handleAddAnnotation = () => {
@@ -484,12 +900,212 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
     });
   };
 
+  const handleCtxQuickHighlight = (color: HighlightColor) => {
+    if (!contextMenu) return;
+    const useRange =
+      contextMenu.hasSelection &&
+      contextMenu.lineStart === contextMenu.lineEnd &&
+      contextMenu.colEnd > contextMenu.colStart;
+    addQuickAnnotation(useRange ? 'range' : 'line', color, contextMenu);
+    setNewAnnColor(color);
+    onNotify?.(zh ? '已添加代码高亮标注' : 'Code highlight added');
+    setContextMenu(null);
+  };
+
+  const handleCtxCopySelection = async (withLineNumbers = false) => {
+    if (!contextMenu) return;
+    const lines = data.code.split('\n');
+    let textToCopy = '';
+    if (withLineNumbers) {
+      const slice = lines.slice(contextMenu.lineStart - 1, contextMenu.lineEnd);
+      textToCopy = slice
+        .map((ln, idx) => `${String(contextMenu.lineStart + idx).padStart(2, ' ')} | ${ln}`)
+        .join('\n');
+    } else if (contextMenu.hasSelection) {
+      textToCopy = contextMenu.selectedText;
+    } else {
+      textToCopy = lines[contextMenu.lineStart - 1] ?? '';
+    }
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      onNotify?.(
+        withLineNumbers
+          ? zh
+            ? '已复制带行号代码片段'
+            : 'Copied snippet with line numbers'
+          : contextMenu.hasSelection
+            ? zh
+              ? '已复制选中代码'
+              : 'Selected code copied'
+            : zh
+              ? '已复制当前行代码'
+              : 'Current line copied'
+      );
+    } catch {
+      onNotify?.(zh ? '复制失败，请检查剪贴板权限' : 'Clipboard copy failed');
+    }
+    setContextMenu(null);
+  };
+
+  const handleCtxCut = async () => {
+    if (!contextMenu || readOnly || !contextMenu.hasSelection) return;
+    const view = viewRef.current;
+    if (!view) return;
+    try {
+      await navigator.clipboard.writeText(contextMenu.selectedText);
+      view.dispatch({
+        changes: { from: contextMenu.from, to: contextMenu.to, insert: '' },
+        selection: { anchor: contextMenu.from },
+      });
+      onNotify?.(zh ? '已剪切选中代码' : 'Cut selection');
+    } catch {
+      onNotify?.(zh ? '剪切失败，请检查剪贴板权限' : 'Cut failed');
+    }
+    setContextMenu(null);
+  };
+
+  const handleCtxPaste = async () => {
+    if (!contextMenu || readOnly) return;
+    const view = viewRef.current;
+    if (!view) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text !== undefined) {
+        view.dispatch({
+          changes: { from: contextMenu.from, to: contextMenu.to, insert: text },
+          selection: { anchor: contextMenu.from + text.length },
+        });
+        view.focus();
+      }
+    } catch {
+      onNotify?.(zh ? '无法读取剪贴板，请使用 Ctrl+V' : 'Clipboard read blocked; use Ctrl+V');
+    }
+    setContextMenu(null);
+  };
+
+  const handleCtxToggleComment = () => {
+    if (!contextMenu || readOnly) return;
+    const view = viewRef.current;
+    if (!view) return;
+    toggleLineCommentsInView(view, dataRef.current.language);
+    view.focus();
+    setContextMenu(null);
+  };
+
+  const handleCtxSelectAll = () => {
+    const view = viewRef.current;
+    if (view) {
+      view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+      view.focus();
+    }
+    setContextMenu(null);
+  };
+
+  const handleCtxOpenAnnotator = (type: CodeAnnotationType) => {
+    setNewAnnType(type);
+    setShowAnnotator(true);
+    setContextMenu(null);
+    setTimeout(() => {
+      annInputRef.current?.focus();
+    }, 40);
+  };
+
+  const handleCtxFocusSelection = () => {
+    if (!contextMenu) return;
+    if (data.dimUnfocused) {
+      onChange({ ...data, dimUnfocused: false });
+      onNotify?.(zh ? '已恢复全部代码亮度' : 'Restored full code brightness');
+    } else {
+      const hasOverlapping = data.annotations.some(
+        (a) =>
+          a.status === 'anchored' &&
+          a.lineStart <= contextMenu.lineEnd &&
+          a.lineEnd >= contextMenu.lineStart
+      );
+      let nextAnns = data.annotations;
+      if (!hasOverlapping) {
+        const lines = data.code.split('\n');
+        const fp = lines[contextMenu.lineStart - 1]?.trim() || contextMenu.lineText;
+        nextAnns = [
+          ...data.annotations,
+          {
+            id: `ca-${Date.now()}`,
+            type: 'line',
+            lineStart: contextMenu.lineStart,
+            lineEnd: contextMenu.lineEnd,
+            lineFingerprint: fp,
+            color: newAnnColor,
+            text: zh
+              ? `聚焦 L${contextMenu.lineStart}${contextMenu.lineEnd > contextMenu.lineStart ? `–${contextMenu.lineEnd}` : ''}`
+              : `Focus L${contextMenu.lineStart}`,
+            status: 'anchored',
+          },
+        ];
+      }
+      onChange({ ...data, annotations: nextAnns, dimUnfocused: true });
+      onNotify?.(zh ? '已开启非重点淡化聚焦' : 'Focused selection & dimmed context');
+    }
+    setContextMenu(null);
+  };
+
+  const handleCtxClearOverlapping = () => {
+    if (!contextMenu) return;
+    onChange({
+      ...data,
+      annotations: data.annotations.filter(
+        (a) => !(a.lineStart <= contextMenu.lineEnd && a.lineEnd >= contextMenu.lineStart)
+      ),
+    });
+    onNotify?.(zh ? '已清除选中区域标注' : 'Cleared annotations in selection');
+    setContextMenu(null);
+  };
+
   const anchoredNotes = data.annotations.filter(
     (a) =>
       a.status === 'anchored' &&
       (a.text || a.title || a.type === 'arrow' || a.type === 'note' || a.type === 'bubble' || a.type === 'section')
   );
   const orphanedCount = data.annotations.filter((a) => a.status === 'orphaned').length;
+
+  const autoSuggestion = useMemo(() => {
+    if (exportMode || readOnly || !data.code.trim()) return null;
+    const mixed = recognizeStructuredText(data.code);
+    if (
+      mixed.detectedKind !== 'code-only' &&
+      mixed.recognizedBlocks.some((b) => b === 'problem' || b === 'samples' || b === 'solution')
+    ) {
+      return {
+        kind: 'mixed-doc' as const,
+        key: `mixed:${data.code.length}:${mixed.recognizedBlocks.join(',')}`,
+        blocksCount: mixed.recognizedBlocks.length,
+      };
+    }
+    const langDet = detectProgrammingLanguage(data.code);
+    if (langDet.confidence >= 60 && langDet.language !== data.language) {
+      return {
+        kind: 'language' as const,
+        key: `lang:${langDet.language}:${data.language}:${data.code.length}`,
+        detection: langDet,
+      };
+    }
+    return null;
+  }, [exportMode, readOnly, data.code, data.language]);
+
+  const handleAutoDetectLanguageNow = () => {
+    const det = detectProgrammingLanguage(data.code);
+    const baseName = data.fileName.replace(/\.[^.]+$/, '') || 'main';
+    onChange({
+      ...data,
+      language: det.language,
+      fileName: `${baseName}.${det.ext}`,
+    });
+    onNotify?.(
+      zh
+        ? `已自动识别为 ${det.label}（置信度 ${det.confidence}%）`
+        : `Detected language: ${det.label} (${det.confidence}%)`
+    );
+    setContextMenu(null);
+  };
 
   return (
     <div
@@ -544,6 +1160,15 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
             <div data-export-ignore="true" className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
+                onClick={handleAutoDetectLanguageNow}
+                title={zh ? '自动识别当前代码的编程语言' : 'Auto-detect code language'}
+                className="px-2 py-1 rounded text-[11px] flex items-center gap-1 opacity-75 hover:opacity-100 hover:bg-white/10 cursor-pointer transition-colors"
+              >
+                <ScanText className="w-3 h-3 text-blue-400" />
+                <span>{zh ? '识别语言' : 'Detect'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowAnnotator((v) => !v)}
                 className={`px-2 py-1 rounded text-[11px] flex items-center gap-1 cursor-pointer transition-colors ${
                   showAnnotator ? 'bg-blue-500/25 text-blue-300' : 'opacity-70 hover:opacity-100 hover:bg-white/10'
@@ -573,6 +1198,55 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
           ) : (
             <div className="w-12" />
           )}
+        </div>
+      )}
+
+      {/* Smart Auto-Recognition Suggestion Banner */}
+      {!exportMode && autoSuggestion && dismissedAutoHintKey !== autoSuggestion.key && (
+        <div
+          data-export-ignore="true"
+          className="px-4 py-2 border-b border-blue-500/25 bg-blue-500/10 text-xs flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2">
+            <ScanText className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+            <span>
+              {autoSuggestion.kind === 'mixed-doc'
+                ? zh
+                  ? `检测到文本中包含题面/样例/题解等 ${autoSuggestion.blocksCount} 个结构化模块，是否自动识别并拆分到画布？`
+                  : `Detected ${autoSuggestion.blocksCount} structured sections (problem/samples/solution). Split into canvas?`
+                : zh
+                  ? `自动识别到当前代码更接近 ${autoSuggestion.detection.label}（${autoSuggestion.detection.confidence}%），是否切换语法高亮？`
+                  : `Detected language looks like ${autoSuggestion.detection.label} (${autoSuggestion.detection.confidence}%). Switch?`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (autoSuggestion.kind === 'mixed-doc') {
+                  onOpenTextRecognize?.(data.code);
+                } else {
+                  handleAutoDetectLanguageNow();
+                }
+              }}
+              className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium cursor-pointer"
+            >
+              {autoSuggestion.kind === 'mixed-doc'
+                ? zh
+                  ? '打开文本识别'
+                  : 'Open Recognizer'
+                : zh
+                  ? `切换为 ${autoSuggestion.detection.label}`
+                  : `Switch to ${autoSuggestion.detection.label}`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedAutoHintKey(autoSuggestion.key)}
+              className="px-2 py-1 rounded opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              {zh ? '忽略' : 'Dismiss'}
+            </button>
+          </div>
         </div>
       )}
 
@@ -629,6 +1303,7 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
             )}
 
             <input
+              ref={annInputRef}
               type="text"
               value={newAnnText}
               onChange={(e) => setNewAnnText(e.target.value)}
@@ -700,10 +1375,350 @@ export const CodeEditorBlock: React.FC<CodeEditorBlockProps> = ({
         </div>
       )}
 
-      {/* Real CodeMirror 6 Editor Surface */}
-      <div className="px-3 py-1 overflow-x-auto carbon-code-preview">
-        <div ref={editorHostRef} />
-      </div>
+      {/* Code Surface: Non-virtualized static renderer in exportMode, full CodeMirror 6 in Code Studio */}
+      {exportMode ? (
+        <div
+          className="px-3 py-3 overflow-visible carbon-code-preview"
+          style={{
+            fontSize: `${canvasStyle.fontSize}px`,
+            fontFamily: `"${canvasStyle.fontFamily}", "Noto Sans SC", monospace`,
+            lineHeight: String(canvasStyle.lineHeight),
+            color: activeTheme.foreground,
+          }}
+        >
+          {(() => {
+            const activeAnns = data.annotations.filter((a) => a.status === 'anchored');
+            const focusedLines = new Set<number>();
+            const lineMeta = new Map<
+              number,
+              { bg?: string; border?: string; isBoxEdge?: 'top' | 'mid' | 'bot' | 'single' }
+            >();
+            const lineRanges = new Map<number, Array<{ colStart: number; colEnd: number; color: HighlightColor }>>();
+            const totalLines = staticHighlightedLines.length;
+
+            for (const ann of activeAnns) {
+              const startL = Math.max(1, Math.min(ann.lineStart, totalLines));
+              const endL = Math.max(startL, Math.min(ann.lineEnd, totalLines));
+              for (let ln = startL; ln <= endL; ln++) {
+                focusedLines.add(ln);
+                if (
+                  ann.type === 'line' ||
+                  ann.type === 'arrow' ||
+                  ann.type === 'note' ||
+                  ann.type === 'bubble' ||
+                  ann.type === 'section'
+                ) {
+                  lineMeta.set(ln, {
+                    bg: getAnnotationBg(ann.color, 0.16),
+                    border: getAnnotationBorder(ann.color),
+                  });
+                } else if (ann.type === 'box') {
+                  const edge =
+                    startL === endL ? 'single' : ln === startL ? 'top' : ln === endL ? 'bot' : 'mid';
+                  lineMeta.set(ln, {
+                    bg: getAnnotationBg(ann.color, 0.14),
+                    border: getAnnotationBorder(ann.color),
+                    isBoxEdge: edge,
+                  });
+                } else if (
+                  ann.type === 'range' &&
+                  ann.colStart !== undefined &&
+                  ann.colEnd !== undefined &&
+                  ln === startL
+                ) {
+                  const list = lineRanges.get(ln) || [];
+                  list.push({
+                    colStart: Math.max(0, ann.colStart),
+                    colEnd: Math.max(ann.colStart + 1, ann.colEnd),
+                    color: ann.color,
+                  });
+                  lineRanges.set(ln, list);
+                }
+              }
+            }
+
+            const hasAnyFocus =
+              focusedLines.size > 0 && (data.dimUnfocused || activeAnns.some((a) => a.type === 'dim'));
+
+            return staticHighlightedLines.map((tokens, idx) => {
+              const ln = idx + 1;
+              const meta = lineMeta.get(ln);
+              const dimThis = hasAnyFocus && !focusedLines.has(ln);
+              const ranges = lineRanges.get(ln) || [];
+              const spans = splitLineTokensByRanges(tokens, ranges);
+
+              const lineStyle: React.CSSProperties = {};
+              if (meta?.bg) lineStyle.backgroundColor = meta.bg;
+              if (meta?.border) lineStyle.boxShadow = `inset 3px 0 0 ${meta.border}`;
+              if (meta?.isBoxEdge === 'top' || meta?.isBoxEdge === 'single') {
+                lineStyle.borderTop = `1px dashed ${meta.border}`;
+              }
+              if (meta?.isBoxEdge === 'bot' || meta?.isBoxEdge === 'single') {
+                lineStyle.borderBottom = `1px dashed ${meta.border}`;
+              }
+              if (dimThis) lineStyle.opacity = 0.36;
+
+              return (
+                <div key={ln} style={lineStyle} className="flex items-start px-1">
+                  {canvasStyle.lineNumbers && (
+                    <span
+                      className="select-none shrink-0 text-right pr-3"
+                      style={{
+                        minWidth: `${Math.max(2, String(totalLines).length) + 1}ch`,
+                        color: activeTheme.gutterForeground,
+                      }}
+                    >
+                      {ln}
+                    </span>
+                  )}
+                  <span className="flex-1 min-w-0 whitespace-pre-wrap break-words">
+                    {spans.length === 0
+                      ? '\u200B'
+                      : spans.map((sp, sIdx) => {
+                          const tokenStyle = getTokenStyle(activeTheme, sp.tokenKey);
+                          if (sp.rangeColor) {
+                            return (
+                              <span
+                                key={sIdx}
+                                style={{
+                                  ...tokenStyle,
+                                  backgroundColor: getAnnotationBg(sp.rangeColor, 0.34),
+                                  borderRadius: '3px',
+                                  outline: `1px solid ${getAnnotationBorder(sp.rangeColor)}`,
+                                }}
+                              >
+                                {sp.text}
+                              </span>
+                            );
+                          }
+                          return (
+                            <span key={sIdx} style={tokenStyle}>
+                              {sp.text}
+                            </span>
+                          );
+                        })}
+                  </span>
+                </div>
+              );
+            });
+          })()}
+        </div>
+      ) : (
+        <div
+          onContextMenu={handleEditorContextMenu}
+          className="px-3 py-1 overflow-x-auto carbon-code-preview relative"
+        >
+          <div ref={editorHostRef} />
+        </div>
+      )}
+
+      {/* Right-click Quick Actions Menu (Code Studio) */}
+      {!exportMode && contextMenu && (
+        <div
+          ref={contextMenuRef}
+          data-export-ignore="true"
+          style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
+          className="fixed z-60 w-64 rounded-xl border border-slate-200 dark:border-white/15 bg-white/95 dark:bg-[#141925]/95 backdrop-blur-md text-slate-800 dark:text-slate-100 shadow-2xl p-1.5 text-xs select-none"
+        >
+          <div className="px-2.5 py-1.5 flex items-center justify-between border-b border-slate-200/80 dark:border-white/10 mb-1">
+            <span className="font-mono font-semibold text-[11px] text-blue-600 dark:text-blue-400">
+              L{contextMenu.lineStart}
+              {contextMenu.lineEnd > contextMenu.lineStart ? `–L${contextMenu.lineEnd}` : ''}
+            </span>
+            <span className="text-[11px] text-slate-400">
+              {contextMenu.hasSelection
+                ? zh
+                  ? `已选 ${contextMenu.selectedText.length} 字符`
+                  : `${contextMenu.selectedText.length} chars`
+                : zh
+                  ? '当前行操作'
+                  : 'Current line'}
+            </span>
+          </div>
+
+          {/* One-click Highlight Swatches */}
+          <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+              <Sparkles className="w-3 h-3 text-amber-400" />
+              <span>{zh ? '快速高亮' : 'Highlight'}</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              {HIGHLIGHT_COLORS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => handleCtxQuickHighlight(c.id)}
+                  title={zh ? c.meaningZh : c.meaningEn}
+                  className="w-4 h-4 rounded-full border border-black/15 dark:border-white/25 hover:scale-115 transition-transform cursor-pointer"
+                  style={{ backgroundColor: c.swatch }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="my-1 border-t border-slate-200/80 dark:border-white/10" />
+
+          {/* Annotation & Focus Quick Actions */}
+          <button
+            type="button"
+            onClick={() => {
+              addQuickAnnotation('box', newAnnColor, contextMenu);
+              onNotify?.(zh ? '已添加多行重点框' : 'Focus box added');
+              setContextMenu(null);
+            }}
+            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+          >
+            <SquareDashed className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+            <span>{zh ? '添加重点方框 (Focus Box)' : 'Add Focus Box'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleCtxOpenAnnotator('note')}
+            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            <span>{zh ? '添加教学批注...' : 'Add Teaching Note...'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleCtxOpenAnnotator('arrow')}
+            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+          >
+            <ArrowRight className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+            <span>{zh ? '添加箭头指引...' : 'Add Callout Arrow...'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCtxFocusSelection}
+            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+          >
+            <EyeOff className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>
+              {data.dimUnfocused
+                ? zh
+                  ? '恢复全代码亮度'
+                  : 'Restore Full Brightness'
+                : zh
+                  ? '仅聚焦选区（淡化其余）'
+                  : 'Focus & Dim Context'}
+            </span>
+          </button>
+
+          {data.annotations.some(
+            (a) => a.lineStart <= contextMenu.lineEnd && a.lineEnd >= contextMenu.lineStart
+          ) && (
+            <button
+              type="button"
+              onClick={handleCtxClearOverlapping}
+              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center gap-2 text-left cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{zh ? '清除选中区域标注' : 'Clear Selection Marks'}</span>
+            </button>
+          )}
+
+          <div className="my-1 border-t border-slate-200/80 dark:border-white/10" />
+
+          {/* Clipboard & Editing Quick Actions */}
+          <button
+            type="button"
+            onClick={() => void handleCtxCopySelection(false)}
+            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span>
+                {contextMenu.hasSelection
+                  ? zh
+                    ? '复制选中代码'
+                    : 'Copy Selection'
+                  : zh
+                    ? '复制当前行'
+                    : 'Copy Line'}
+              </span>
+            </span>
+            <span className="text-[10px] font-mono text-slate-400">Ctrl+C</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCtxCopySelection(true)}
+            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+          >
+            <Hash className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span>{zh ? '复制带行号片段' : 'Copy with Line #'}</span>
+          </button>
+
+          {!readOnly && contextMenu.hasSelection && (
+            <button
+              type="button"
+              onClick={() => void handleCtxCut()}
+              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-2 text-left cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Scissors className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>{zh ? '剪切选中代码' : 'Cut'}</span>
+              </span>
+              <span className="text-[10px] font-mono text-slate-400">Ctrl+X</span>
+            </button>
+          )}
+
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => void handleCtxPaste()}
+              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-2 text-left cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <ClipboardPaste className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>{zh ? '粘贴' : 'Paste'}</span>
+              </span>
+              <span className="text-[10px] font-mono text-slate-400">Ctrl+V</span>
+            </button>
+          )}
+
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={handleCtxToggleComment}
+              title="Ctrl+/ (macOS: Cmd+/)"
+              className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-2 text-left cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <MessageSquare className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>{zh ? '切换行注释' : 'Toggle Comment'}</span>
+              </span>
+              <span className="text-[10px] font-mono text-slate-400">
+                Ctrl+/ · {getLineCommentPrefix(data.language)}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleCtxSelectAll}
+            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <CheckSquare className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span>{zh ? '全选代码' : 'Select All'}</span>
+            </span>
+            <span className="text-[10px] font-mono text-slate-400">Ctrl+A</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleAutoDetectLanguageNow}
+            className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-2 text-left cursor-pointer"
+          >
+            <ScanText className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+            <span>{zh ? '自动识别代码语言' : 'Auto-Detect Language'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Rendered Teaching Callouts / Arrows / Bubbles / Segments attached beneath code */}
       {anchoredNotes.length > 0 && (

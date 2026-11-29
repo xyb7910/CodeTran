@@ -12,6 +12,7 @@ import {
   exportStudioSingleNode,
   generateInteractiveStepHtml,
 } from '../../utils/studioExport';
+import { sanitizeExportFileName } from '../../utils/exportImage';
 
 interface StudioExportModalProps {
   locale: Locale;
@@ -42,6 +43,8 @@ export const StudioExportModal: React.FC<StudioExportModalProps> = ({
   const [selectedStepIndices, setSelectedStepIndices] = useState<number[]>(() =>
     scene.steps.slice(0, Math.min(8, scene.steps.length)).map((_, i) => i)
   );
+  const defaultFileName = `${scene.name || scene.templateId || 'yanpb-algo'}-studio`;
+  const [customFileName, setCustomFileName] = useState(defaultFileName);
   const [exporting, setExporting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -60,7 +63,7 @@ export const StudioExportModal: React.FC<StudioExportModalProps> = ({
     setErrorMsg(null);
     setExporting(true);
     try {
-      const baseName = `${scene.templateId || 'yanpb-algo'}-studio`;
+      const baseName = sanitizeExportFileName(customFileName, defaultFileName);
       const config: StudioExportConfig = {
         target,
         format,
@@ -205,6 +208,20 @@ export const StudioExportModal: React.FC<StudioExportModalProps> = ({
               </button>
             </div>
           )}
+
+          {/* Custom File Name */}
+          <div>
+            <label className="block font-semibold mb-1.5">
+              {zh ? '自定义导出名称' : 'Custom File Name'}
+            </label>
+            <input
+              type="text"
+              value={customFileName}
+              onChange={(e) => setCustomFileName(e.target.value)}
+              placeholder={defaultFileName}
+              className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#181D29] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+            />
+          </div>
 
           {/* Export Target */}
           <div>

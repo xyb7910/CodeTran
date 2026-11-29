@@ -15,6 +15,7 @@ import {
   RotateCcw,
   LayoutTemplate,
   BookMarked,
+  ScanText,
 } from 'lucide-react';
 import {
   BlockType,
@@ -48,6 +49,7 @@ interface CanvasToolbarProps {
   showTemplates: boolean;
   onToggleTemplates: () => void;
   onOpenRepository: () => void;
+  onOpenTextRecognize: () => void;
   onResetClassic: () => void;
   onOpenShortcuts: () => void;
 }
@@ -81,6 +83,7 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
   showTemplates,
   onToggleTemplates,
   onOpenRepository,
+  onOpenTextRecognize,
   onResetClassic,
   onOpenShortcuts,
 }) => {
@@ -350,6 +353,20 @@ export const CanvasToolbar: React.FC<CanvasToolbarProps> = ({
             >
               <LayoutTemplate className="w-3.5 h-3.5 text-blue-500" />
               <span>{t.navTemplates}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenTextRecognize}
+              title={
+                locale === 'zh-CN'
+                  ? '粘贴任意题面、题解或代码，自动识别并拆分到画布模块'
+                  : 'Auto-recognize pasted problem text, notes, or source code'
+              }
+              className="h-8 px-2.5 rounded-md border border-blue-500/35 bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-medium flex items-center gap-1.5 hover:bg-blue-500/15 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <ScanText className="w-3.5 h-3.5" />
+              <span>{t.navTextRecognize}</span>
             </button>
 
             <button

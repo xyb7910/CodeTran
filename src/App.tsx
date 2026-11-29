@@ -70,8 +70,11 @@ import { TransitModal } from './components/TransitModal';
 import { RepositoryModal } from './components/RepositoryModal';
 import { GuideModal, hasDismissedTour } from './components/GuideModal';
 import { ApiKeyModal } from './components/ApiKeyModal';
+import { TextRecognizeModal } from './components/TextRecognizeModal';
 import { SiteFooter, LegalTab } from './components/SiteFooter';
 import { LegalModal } from './components/LegalModal';
+import { RecognizedWorkspaceResult } from './utils/textAutoRecognizer';
+import { relocateCodeAnnotations } from './utils/annotations';
 import { AlgorithmStudio } from './components/studio/AlgorithmStudio';
 import { IdeStudio } from './components/studio/IdeStudio';
 import { DebugStudio } from './components/studio/DebugStudio';
@@ -130,6 +133,8 @@ export default function App() {
   const [showGuideModal, setShowGuideModal] = useState(() => !hasDismissedTour());
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [showTextRecognizeModal, setShowTextRecognizeModal] = useState(false);
+  const [textRecognizeInitialText, setTextRecognizeInitialText] = useState('');
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
   const [aiStore, setAiStore] = useState<UserAIConfigStore>(() => loadSessionAiConfig());
   const [initialPickupCode, setInitialPickupCode] = useState('');
@@ -374,9 +379,6 @@ export default function App() {
       } else if (e.shiftKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         handleOpenTransitFromHeader();
-      } else if (e.key === '/') {
-        e.preventDefault();
-        setShowGuideModal((v) => !v);
       } else if (studioMode === 'code') {
         if (e.key.toLowerCase() === 'k') {
           e.preventDefault();
@@ -489,6 +491,110 @@ export default function App() {
       ...prev,
       blocks: [...prev.blocks, newBlock],
     }));
+  };
+
+  const handleApplyRecognizedText = (
+    result: RecognizedWorkspaceResult,
+    selectedBlocks: BlockType[],
+    autoAddMissingBlocks: boolean
+  ) => {
+    const selectedSet = new Set<BlockType>(selectedBlocks);
+    setWorkspace((prev) => {
+      let nextBlocks = [...prev.blocks];
+      if (autoAddMissingBlocks) {
+        const canonicalOrder: BlockType[] = [
+          'title',
+          'problem',
+          'keypoints',
+          'code',
+          'samples',
+          'formula',
+          'solution',
+          'complexity',
+          'teaching',
+          'author',
+        ];
+        nextBlocks = nextBlocks.map((b) =>
+          selectedSet.has(b.type) ? { ...b, visible: true, collapsed: false } : b
+        );
+        const existingTypes = new Set(nextBlocks.map((b) => b.type));
+        for (const bt of canonicalOrder) {
+          if (selectedSet.has(bt) && !existingTypes.has(bt)) {
+            nextBlocks.push({
+              id: `blk-${bt}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+              type: bt,
+              visible: true,
+              collapsed: false,
+            });
+          }
+        }
+        nextBlocks.sort((a, b) => canonicalOrder.indexOf(a.type) - canonicalOrder.indexOf(b.type));
+      }
+
+      const nextCodeData =
+        selectedSet.has('code') && result.code
+          ? {
+              ...prev.codeData,
+              language: result.code.language,
+              fileName: result.code.fileName,
+              code: result.code.code,
+              annotations: relocateCodeAnnotations(prev.codeData.annotations, result.code.code),
+            }
+          : prev.codeData;
+
+      const updated: WorkspaceDocument = {
+        ...prev,
+        updatedAt: Date.now(),
+        blocks: nextBlocks,
+        canvasStyle: {
+          ...prev.canvasStyle,
+          windowTitle:
+            selectedSet.has('code') && result.code
+              ? result.code.fileName
+              : prev.canvasStyle.windowTitle,
+        },
+        titleData:
+          selectedSet.has('title') && result.title
+            ? { ...prev.titleData, ...result.title }
+            : prev.titleData,
+        problemData:
+          selectedSet.has('problem') && result.problem
+            ? { ...prev.problemData, ...result.problem }
+            : prev.problemData,
+        keypointsData:
+          selectedSet.has('keypoints') && result.keypoints
+            ? { items: result.keypoints }
+            : prev.keypointsData,
+        codeData: nextCodeData,
+        samplesData:
+          selectedSet.has('samples') && result.samples
+            ? { ...prev.samplesData, cases: result.samples }
+            : prev.samplesData,
+        formulaData:
+          selectedSet.has('formula') && result.formula
+            ? { ...prev.formulaData, ...result.formula }
+            : prev.formulaData,
+        solutionData:
+          selectedSet.has('solution') && result.solution
+            ? { ...prev.solutionData, ...result.solution }
+            : prev.solutionData,
+        complexityData:
+          selectedSet.has('complexity') && result.complexity
+            ? { ...prev.complexityData, ...result.complexity }
+            : prev.complexityData,
+        teachingData:
+          selectedSet.has('teaching') && result.teaching
+            ? { ...prev.teachingData, ...result.teaching }
+            : prev.teachingData,
+      };
+      syncWorkspaceToActiveIdeProject(updated);
+      return updated;
+    });
+    notify(
+      locale === 'zh-CN'
+        ? `文本自动识别完成，已应用 ${selectedBlocks.length} 个模块`
+        : `Applied ${selectedBlocks.length} recognized blocks`
+    );
   };
 
   const handleApplyTemplate = (presetId: TemplatePresetId) => {
@@ -643,6 +749,11 @@ export default function App() {
             locale={locale}
             readOnly={readOnlyMode}
             onChange={(codeData) => setWorkspace((p) => ({ ...p, codeData }))}
+            onNotify={notify}
+            onOpenTextRecognize={(initialText) => {
+              setTextRecognizeInitialText(initialText);
+              setShowTextRecognizeModal(true);
+            }}
           />
         );
       case 'samples':
@@ -915,6 +1026,10 @@ export default function App() {
             showTemplates={showTemplatesBar}
             onToggleTemplates={() => setShowTemplatesBar((v) => !v)}
             onOpenRepository={() => setShowRepoModal(true)}
+            onOpenTextRecognize={() => {
+              setTextRecognizeInitialText('');
+              setShowTextRecognizeModal(true);
+            }}
             onResetClassic={() => handleApplyTemplate('carbon-classic')}
             onOpenShortcuts={() => setShowShortcutsModal(true)}
           />
@@ -1064,6 +1179,18 @@ export default function App() {
       )}
 
       {/* Modals */}
+      {showTextRecognizeModal && (
+        <TextRecognizeModal
+          locale={locale}
+          initialText={textRecognizeInitialText}
+          onApply={handleApplyRecognizedText}
+          onClose={() => {
+            setShowTextRecognizeModal(false);
+            setTextRecognizeInitialText('');
+          }}
+        />
+      )}
+
       {showExportModal && (
         <ExportModal
           workspace={workspace}

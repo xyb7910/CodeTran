@@ -3,7 +3,13 @@ import { X, Download, Copy, Check, Loader2 } from 'lucide-react';
 import { BlockType, Locale, TemplatePresetId, WorkspaceDocument } from '../types/workspace';
 import { getTranslations } from '../constants/i18n';
 import { TEMPLATE_PRESETS } from '../constants/carbon';
-import { copyNodeImageToClipboard, ExportFormat, exportNodeToImage, PaginationMode } from '../utils/exportImage';
+import {
+  copyNodeImageToClipboard,
+  ExportFormat,
+  exportNodeToImage,
+  PaginationMode,
+  sanitizeExportFileName,
+} from '../utils/exportImage';
 import { CodeEditorBlock } from './CodeEditorBlock';
 import { ProblemBlock } from './ProblemBlock';
 import { SampleBlock } from './SampleBlock';
@@ -46,6 +52,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   );
   const [exporting, setExporting] = useState(false);
   const [copiedImg, setCopiedImg] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const defaultFileName = workspace.titleData.problemCode || workspace.name || 'yanpb-codetransit';
+  const [customFileName, setCustomFileName] = useState(defaultFileName);
 
   const resolvedWidth = useMemo(() => {
     if (widthMode === 'auto') {
@@ -56,6 +65,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return Number(widthMode);
   }, [widthMode, customWidth, workspace.templatePreset, workspace.canvasStyle.maxWidth]);
 
+  const resolvedFileExt = format === 'jpeg' ? 'jpg' : format;
+  const resolvedPreviewFileName = `${sanitizeExportFileName(customFileName, defaultFileName)}${
+    format === 'png' && pagination === 'a4-pages' ? '-p1' : ''
+  }.${resolvedFileExt}`;
+
   const toggleBlock = (id: string) => {
     setSelectedBlockIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -64,6 +78,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleDownload = async () => {
     if (!previewRef.current) return;
+    setCopyError(null);
     setExporting(true);
     try {
       await exportNodeToImage(previewRef.current, {
@@ -71,7 +86,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         scale,
         transparent,
         pagination,
-        fileName: workspace.titleData.problemCode || workspace.name || 'yanpb-codetransit',
+        fileName: customFileName.trim() || defaultFileName,
       });
     } finally {
       setExporting(false);
@@ -80,12 +95,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleCopyImg = async () => {
     if (!previewRef.current) return;
+    setCopyError(null);
     setExporting(true);
     try {
       const ok = await copyNodeImageToClipboard(previewRef.current, scale);
       if (ok) {
         setCopiedImg(true);
         setTimeout(() => setCopiedImg(false), 1800);
+      } else {
+        setCopyError(t.exportModal.copyFailed);
       }
     } finally {
       setExporting(false);
@@ -176,6 +194,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+
+            {/* Custom File Name */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-semibold text-slate-700 dark:text-slate-200 block">
+                  {t.exportModal.fileName}
+                </label>
+                <span className="text-[11px] font-mono text-slate-400 truncate max-w-[150px]" title={resolvedPreviewFileName}>
+                  {resolvedPreviewFileName}
+                </span>
+              </div>
+              <input
+                type="text"
+                value={customFileName}
+                onChange={(e) => setCustomFileName(e.target.value)}
+                placeholder={defaultFileName}
+                className="w-full h-9 px-3 rounded-lg border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#181D29] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+              />
             </div>
 
             {/* Format & Scale */}
@@ -296,26 +333,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 {copiedImg ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
                 <span>{copiedImg ? (locale === 'zh-CN' ? '已复制图片' : 'Copied') : t.exportModal.copyClipboard}</span>
               </button>
+              {copyError && (
+                <p className="text-[11px] text-rose-500 leading-relaxed">{copyError}</p>
+              )}
             </div>
           </div>
 
           {/* Right Live Preview Pane */}
-          <div className="lg:col-span-8 p-6 overflow-auto bg-checkerboard flex flex-col items-center">
-            <div className="text-xs text-slate-500 dark:text-slate-400 mb-3 self-start">
-              {t.exportModal.previewTitle} · {resolvedWidth}px · {scale}x {format.toUpperCase()}
-            </div>
-            <div
-              ref={previewRef}
-              style={{
-                width: `${resolvedWidth}px`,
-                padding: `${workspace.canvasStyle.paddingVertical}px ${workspace.canvasStyle.paddingHorizontal}px`,
-                background: transparent ? 'transparent' : workspace.canvasStyle.backgroundValue,
-              }}
-              className="space-y-4 rounded-xl shrink-0"
-            >
-              {activeBlocks.map((blk) => (
-                <div key={blk.id}>{renderExportBlock(blk.type)}</div>
-              ))}
+          <div className="lg:col-span-8 p-6 overflow-auto bg-checkerboard">
+            <div className="min-w-fit flex flex-col items-start mx-auto">
+              <div className="text-xs text-slate-500 dark:text-slate-400 mb-3 self-start">
+                {t.exportModal.previewTitle} · {resolvedWidth}px · {scale}x {format.toUpperCase()}
+              </div>
+              <div
+                ref={previewRef}
+                style={{
+                  width: `${resolvedWidth}px`,
+                  padding: `${workspace.canvasStyle.paddingVertical}px ${workspace.canvasStyle.paddingHorizontal}px`,
+                  background: transparent ? 'transparent' : workspace.canvasStyle.backgroundValue,
+                }}
+                className="space-y-4 rounded-xl shrink-0"
+              >
+                {activeBlocks.map((blk) => (
+                  <div key={blk.id}>{renderExportBlock(blk.type)}</div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
