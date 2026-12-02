@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   Send,
   DownloadCloud,
-  Cloud,
+  HardDrive,
   Copy,
   Check,
   Lock,
@@ -18,6 +18,10 @@ import {
   RefreshCw,
   Ban,
   Eye,
+  Download,
+  Upload,
+  ShieldCheck,
+  Save,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { Locale, WorkspaceDocument } from '../types/workspace';
@@ -28,6 +32,17 @@ import {
   extractDirectTransitToken,
   decodeDirectTransitToken,
 } from '../utils/directTransit';
+import {
+  deleteLocalWorkspace,
+  exportLocalBackupBundle,
+  getLocalStorageOverview,
+  importLocalBackupBundle,
+  loadLocalWorkspaces,
+  requestPersistentLocalStorage,
+  saveLocalWorkspace,
+  type LocalSavedWorkspace,
+  type LocalStorageOverview,
+} from '../utils/storage';
 
 type TransitIssueKind = 'not-configured' | 'missing-api' | 'unavailable' | 'connection' | 'request';
 
@@ -42,11 +57,11 @@ class TransitRequestError extends Error {
 
 function issueMessage(kind: TransitIssueKind, zh: boolean): string {
   const messages: Record<TransitIssueKind, [string, string]> = {
-    'not-configured': ['中转服务尚未配置，请联系站点管理员。', 'Transit is not configured. Contact the site administrator.'],
-    'missing-api': ['此站点未部署中转 API。请确认使用的是正式服务地址。', 'The transit API is missing. Check that you are on the deployed service.'],
-    unavailable: ['中转服务暂不可用，请稍后重试。', 'Transit is temporarily unavailable. Try again later.'],
-    connection: ['无法连接中转服务。请检查网络后重试。', 'Could not reach Transit. Check your connection and retry.'],
-    request: ['中转请求未完成，请检查输入后重试。', 'The request could not be completed. Check your input and try again.'],
+    'not-configured': ['本地中转服务未开启，已使用免存储直传链接。', 'Local relay is disabled; using direct links.'],
+    'missing-api': ['当前为纯本地运行环境，请使用直传链接或本地存档。', 'Running in local-only mode; use direct links or Local Vault.'],
+    unavailable: ['本地中转接口暂不可用，请改用直传链接。', 'Local relay unavailable; use direct links.'],
+    connection: ['无法连接本地中转接口，请检查网络或使用直传链接。', 'Could not reach local relay; use direct links.'],
+    request: ['请求未完成，请检查输入后重试。', 'The request could not be completed. Check your input and try again.'],
   };
   return messages[kind][zh ? 0 : 1];
 }
@@ -55,7 +70,7 @@ async function transitRequest<T>(
   path: string,
   zh: boolean,
   options?: RequestInit,
-  timeout = 15_000
+  timeout = 12_000
 ): Promise<T> {
   let response: Response;
   try {
@@ -66,7 +81,7 @@ async function transitRequest<T>(
     });
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') {
-      throw new TransitRequestError('connection', zh ? '连接中转服务超时，请重试。' : 'Transit timed out. Please retry.');
+      throw new TransitRequestError('connection', zh ? '请求超时，请重试。' : 'Request timed out. Please retry.');
     }
     throw new TransitRequestError('connection', issueMessage('connection', zh));
   }
@@ -90,8 +105,8 @@ async function transitRequest<T>(
       ? data.message
       : kind === 'request' && response.status === 404
         ? zh
-          ? '提取码或工作区不存在。'
-          : 'The pickup code or workspace was not found.'
+          ? '提取码不存在或已过期。'
+          : 'The pickup code was not found or expired.'
         : kind === 'request' && response.status === 429
           ? zh
             ? '请求过于频繁，请稍后重试。'
@@ -210,6 +225,13 @@ function formatRemainingDuration(expiresAt: number, zh: boolean): string {
   return zh ? `${mins} 分钟后过期` : `${mins}m left`;
 }
 
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function makeDirectRecentCode(token: string): string {
   let hash = 2166136261;
   for (let i = 0; i < token.length; i++) {
@@ -308,20 +330,12 @@ interface TransitModalProps {
   locale: Locale;
   initialPickupCode?: string;
   initialDirectToken?: string;
-  initialSyncKey: string;
-  onUpdateSyncKey: (key: string) => void;
+  onLocalBackupImported?: () => Promise<void> | void;
   onLoadCodeOnly: (codeText: string, language?: string) => void;
   onLoadWorkspace: (ws: WorkspaceDocument, readOnly: boolean) => void;
   onLoadAlgoScene?: (scene: SceneSchema) => void;
   onTransitGenerated?: (code: string) => void;
   onClose: () => void;
-}
-
-interface CloudWorkspaceItem {
-  id: string;
-  title: string;
-  updatedAt: number;
-  workspace: WorkspaceDocument;
 }
 
 export const TransitModal: React.FC<TransitModalProps> = ({
@@ -330,8 +344,7 @@ export const TransitModal: React.FC<TransitModalProps> = ({
   locale,
   initialPickupCode = '',
   initialDirectToken = '',
-  initialSyncKey,
-  onUpdateSyncKey,
+  onLocalBackupImported,
   onLoadCodeOnly,
   onLoadWorkspace,
   onLoadAlgoScene,
@@ -340,19 +353,11 @@ export const TransitModal: React.FC<TransitModalProps> = ({
 }) => {
   const t = getTranslations(locale);
   const zh = locale === 'zh-CN';
-  const [service, setService] = useState<{
-    state: 'checking' | 'ready' | 'error';
-    backend?: 'file' | 'redis';
-    details?: string;
-  }>({
-    state: 'checking',
-  });
-  const [checkAttempt, setCheckAttempt] = useState(0);
-  const [tab, setTab] = useState<'send' | 'receive' | 'dashboard' | 'cloud'>(
+  const [relayAvailable, setRelayAvailable] = useState(false);
+  const [tab, setTab] = useState<'send' | 'receive' | 'dashboard' | 'local'>(
     initialPickupCode || initialDirectToken ? 'receive' : 'send'
   );
-  const [sendMode, setSendMode] = useState<'server' | 'direct'>('server');
-  const userSelectedModeRef = React.useRef(false);
+  const [sendMode, setSendMode] = useState<'direct' | 'server'>('direct');
 
   // Send state
   const [payloadType, setPayloadType] = useState<'source' | 'workspace'>('workspace');
@@ -384,46 +389,66 @@ export const TransitModal: React.FC<TransitModalProps> = ({
   const [burnedNotice, setBurnedNotice] = useState(false);
   const [recentTransits, setRecentTransits] = useState<RecentTransitItem[]>(() => loadRecentTransits());
 
-  // Dashboard state (creator-owned active 6-digit transit codes)
+  // Local relay dashboard state (only when local server relay is running)
   const [ownedTransits, setOwnedTransits] = useState<OwnedTransitItem[]>(() => loadOwnedTransits());
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState('');
   const [revokingCode, setRevokingCode] = useState<string | null>(null);
   const [confirmRevokeCode, setConfirmRevokeCode] = useState<string | null>(null);
 
-  // Cloud sync state
-  const [syncKey, setSyncKey] = useState(initialSyncKey);
-  const [cloudItems, setCloudItems] = useState<CloudWorkspaceItem[]>([]);
-  const [cloudLoading, setCloudLoading] = useState(false);
-  const [cloudError, setCloudError] = useState('');
-  const [cloudNotice, setCloudNotice] = useState('');
+  // Local Vault state (IndexedDB + localStorage)
+  const [archiveTitle, setArchiveTitle] = useState(
+    () =>
+      workspace.titleData.problemTitle?.trim() ||
+      workspace.codeData.fileName?.trim() ||
+      workspace.name ||
+      ''
+  );
+  const [localWorkspaces, setLocalWorkspaces] = useState<LocalSavedWorkspace[]>([]);
+  const [localOverview, setLocalOverview] = useState<LocalStorageOverview | null>(null);
+  const [localLoading, setLocalLoading] = useState(false);
+  const [localError, setLocalError] = useState('');
+  const [localNotice, setLocalNotice] = useState('');
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const reportError = (error: unknown, setError: (message: string) => void) => {
-    const message = requestMessage(error, zh);
-    setError(message);
-    if (error instanceof TransitRequestError && error.kind !== 'request') {
-      setService({ state: 'error', details: message });
-    }
+    setError(requestMessage(error, zh));
   };
 
+  // Optional silent probe for local server relay (never raises cloud warnings)
   useEffect(() => {
     let current = true;
-    void transitRequest<{ ok: boolean; backend?: 'file' | 'redis' }>('/api/transit/status', zh, undefined, 8_000)
-      .then((status) => {
-        if (!status.ok) throw new TransitRequestError('unavailable', issueMessage('unavailable', zh));
-        if (current) setService({ state: 'ready', backend: status.backend });
-      })
-      .catch((error: unknown) => {
-        if (!current) return;
-        setService({ state: 'error', details: requestMessage(error, zh) });
-        if (!userSelectedModeRef.current) {
-          setSendMode('direct');
+    void transitRequest<{ ok: boolean }>('/api/transit/status', zh, undefined, 3_500)
+      .then((res) => {
+        if (current && res.ok) {
+          setRelayAvailable(true);
         }
+      })
+      .catch(() => {
+        if (current) setRelayAvailable(false);
       });
     return () => {
       current = false;
     };
-  }, [checkAttempt, zh]);
+  }, [zh]);
+
+  const refreshLocalVault = async () => {
+    setLocalLoading(true);
+    try {
+      const [items, overview] = await Promise.all([
+        loadLocalWorkspaces(),
+        getLocalStorageOverview(),
+      ]);
+      setLocalWorkspaces(items);
+      setLocalOverview(overview);
+    } finally {
+      setLocalLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshLocalVault();
+  }, []);
 
   useEffect(() => {
     if (initialDirectToken) {
@@ -537,7 +562,6 @@ export const TransitModal: React.FC<TransitModalProps> = ({
         });
       }
 
-      setService({ state: 'ready' });
       const shareUrl = `${window.location.origin}/?code=${json.code}`;
       const qrDataUrl = await QRCode.toDataURL(shareUrl, { width: 140, margin: 1 });
       setCreatedResult({
@@ -633,10 +657,10 @@ export const TransitModal: React.FC<TransitModalProps> = ({
   };
 
   useEffect(() => {
-    if (tab === 'dashboard' && service.state === 'ready') {
+    if (tab === 'dashboard' && relayAvailable) {
       void refreshDashboard();
     }
-  }, [tab, service.state]);
+  }, [tab, relayAvailable]);
 
   const handleRevokeTransit = async (item: OwnedTransitItem) => {
     if (revokingCode) return;
@@ -656,7 +680,6 @@ export const TransitModal: React.FC<TransitModalProps> = ({
       setCreatedResult((cur) => (cur?.mode === 'server' && cur.code === item.code ? null : cur));
     } catch (error) {
       if (error instanceof TransitRequestError && error.kind === 'request') {
-        // Already expired, burned, or revoked on the server: prune locally
         setOwnedTransits((prev) => {
           const next = prev.filter((entry) => entry.code !== item.code);
           saveOwnedTransits(next);
@@ -784,10 +807,20 @@ export const TransitModal: React.FC<TransitModalProps> = ({
 
     if (!/^\d{6}$/.test(rawInput)) {
       setReceiveError(
-        zh ? '请输入 6 位数字提取码，或粘贴直传链接 / 口令' : 'Enter a 6-digit pickup code or paste a direct link / token'
+        zh ? '请粘贴直传链接 / 口令，或输入 6 位提取码' : 'Paste a direct link / token or enter a 6-digit code'
       );
       return;
     }
+
+    if (!relayAvailable) {
+      setReceiveError(
+        zh
+          ? '当前运行于纯本地离线模式，不支持 6 位服务中转码；请粘贴直传分享链接 / 口令，或在「本地存档」导入工作区。'
+          : 'Running in local-only mode. Please paste a direct share link/token or load from Local Vault.'
+      );
+      return;
+    }
+
     setTab('receive');
     setPickupCode(rawInput);
     setReceiving(true);
@@ -859,66 +892,109 @@ export const TransitModal: React.FC<TransitModalProps> = ({
     }
   };
 
-  const fetchCloudList = async (keyToUse = syncKey) => {
-    if (keyToUse.trim().length < 8) {
-      setCloudError(locale === 'zh-CN' ? '请提供至少 8 位私有同步密钥' : 'Sync key must be at least 8 characters');
-      return;
-    }
-    setCloudLoading(true);
-    setCloudError('');
-    onUpdateSyncKey(keyToUse.trim());
+  const handleSaveToLocalVault = async () => {
+    setLocalLoading(true);
+    setLocalError('');
+    setLocalNotice('');
     try {
-      const json = await transitRequest<{ items: CloudWorkspaceItem[] }>('/api/cloud/workspaces', zh, {
-        headers: { 'x-sync-key': keyToUse.trim() },
-      });
-      setCloudItems(json.items || []);
-    } catch (error) {
-      reportError(error, setCloudError);
+      const fallbackTitle =
+        workspace.titleData.problemTitle?.trim() ||
+        workspace.codeData.fileName?.trim() ||
+        workspace.name ||
+        (zh ? '未命名工作区' : 'Untitled Workspace');
+      const finalTitle = archiveTitle.trim() || fallbackTitle;
+      const problemCode = workspace.titleData.problemCode?.trim();
+      const targetId = archiveTitle.trim()
+        ? problemCode
+          ? `${problemCode}-${finalTitle}`
+          : finalTitle
+        : problemCode || `${finalTitle}-${Date.now()}`;
+      const saved = await saveLocalWorkspace(targetId, finalTitle, workspace);
+      setLocalNotice(
+        zh ? `已保存「${saved.title}」到浏览器本地存档` : `Saved "${saved.title}" to Local Vault`
+      );
+      await refreshLocalVault();
+    } catch {
+      setLocalError(zh ? '保存到本地存储失败，请检查浏览器存储权限。' : 'Failed to save to local storage.');
     } finally {
-      setCloudLoading(false);
+      setLocalLoading(false);
     }
   };
 
-  const handleSaveCloud = async () => {
-    if (syncKey.trim().length < 8) {
-      setCloudError(locale === 'zh-CN' ? '请先输入至少 8 位同步密钥' : 'Enter at least 8 chars sync key');
-      return;
-    }
-    setCloudLoading(true);
-    setCloudError('');
-    setCloudNotice('');
-    onUpdateSyncKey(syncKey.trim());
+  const handleDeleteLocalArchive = async (id: string) => {
+    setLocalError('');
+    setLocalNotice('');
+    await deleteLocalWorkspace(id);
+    await refreshLocalVault();
+  };
+
+  const handleExportSingleLocalArchive = (item: LocalSavedWorkspace) => {
+    const blob = new Blob([JSON.stringify(item.workspace, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${item.title.replace(/[^\w\u4e00-\u9fa5-]+/g, '_') || item.id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportFullBackup = async () => {
+    setLocalError('');
+    setLocalNotice('');
     try {
-      await transitRequest('/api/cloud/workspaces', zh, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-sync-key': syncKey.trim(),
-        },
-        body: JSON.stringify({
-          id: workspace.titleData.problemCode || `ws-${Date.now()}`,
-          title: workspace.titleData.problemTitle || workspace.name,
-          workspace,
-        }),
-      });
-      setCloudNotice(locale === 'zh-CN' ? '已安全同步到个人云端空间' : 'Synced to private cloud');
-      await fetchCloudList(syncKey.trim());
-    } catch (error) {
-      reportError(error, setCloudError);
-    } finally {
-      setCloudLoading(false);
+      const bundle = await exportLocalBackupBundle();
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `codetransit-local-backup-${dateStr}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setLocalNotice(
+        zh
+          ? `已导出全量本地备份（${bundle.savedWorkspaces.length} 份存档 / ${bundle.snapshots.length} 个快照）`
+          : `Exported backup (${bundle.savedWorkspaces.length} archives, ${bundle.snapshots.length} snapshots)`
+      );
+    } catch {
+      setLocalError(zh ? '导出本地备份失败。' : 'Failed to export local backup.');
     }
   };
 
-  const handleDeleteCloud = async (id: string) => {
+  const handleImportBackupFile = async (file: File) => {
+    setLocalError('');
+    setLocalNotice('');
     try {
-      await transitRequest(`/api/cloud/workspaces/${encodeURIComponent(id)}`, zh, {
-        method: 'DELETE',
-        headers: { 'x-sync-key': syncKey.trim() },
-      });
-      await fetchCloudList(syncKey.trim());
-    } catch (error) {
-      reportError(error, setCloudError);
+      const text = await file.text();
+      const parsed = JSON.parse(text) as unknown;
+      const stats = await importLocalBackupBundle(parsed);
+      await refreshLocalVault();
+      await onLocalBackupImported?.();
+      setLocalNotice(
+        zh
+          ? `已恢复本地数据：${stats.workspacesImported} 份存档、${stats.snapshotsImported} 个快照、${stats.repoImported} 条题库模板`
+          : `Restored ${stats.workspacesImported} archives, ${stats.snapshotsImported} snapshots, ${stats.repoImported} templates`
+      );
+    } catch {
+      setLocalError(
+        zh
+          ? '备份文件格式无效，请选择 CodeTransit 导出的 JSON 备份或工作区文件。'
+          : 'Invalid backup file. Please choose a valid CodeTransit JSON export.'
+      );
+    }
+  };
+
+  const handleRequestPersistence = async () => {
+    const granted = await requestPersistentLocalStorage();
+    await refreshLocalVault();
+    if (granted) {
+      setLocalNotice(zh ? '已开启浏览器持久化存储保护，数据不易被自动清理' : 'Persistent local storage enabled');
+    } else {
+      setLocalNotice(
+        zh
+          ? '已保存至 IndexedDB 与 localStorage（当前浏览器环境由系统自动管理持久化）'
+          : 'Stored safely in IndexedDB & localStorage'
+      );
     }
   };
 
@@ -961,138 +1037,118 @@ export const TransitModal: React.FC<TransitModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setTab('dashboard')}
+            onClick={() => setTab('local')}
             className={`pb-2.5 border-b-2 flex items-center gap-1.5 cursor-pointer shrink-0 ${
-              tab === 'dashboard' ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500'
+              tab === 'local' ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500'
             }`}
           >
-            <Activity className="w-3.5 h-3.5" />
-            <span>{t.transitModal.tabDashboard}</span>
-            {ownedTransits.length > 0 && (
+            <HardDrive className="w-3.5 h-3.5" />
+            <span>{t.transitModal.tabCloud}</span>
+            {localWorkspaces.length > 0 && (
               <span className="font-mono tabular-nums text-[11px] opacity-80">
-                ({ownedTransits.length})
+                ({localWorkspaces.length})
               </span>
             )}
           </button>
-          <button
-            type="button"
-            onClick={() => setTab('cloud')}
-            className={`pb-2.5 border-b-2 flex items-center gap-1.5 cursor-pointer shrink-0 ${
-              tab === 'cloud' ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500'
-            }`}
-          >
-            <Cloud className="w-3.5 h-3.5" />
-            <span>{t.transitModal.tabCloud}</span>
-          </button>
+          {(relayAvailable || ownedTransits.length > 0) && (
+            <button
+              type="button"
+              onClick={() => setTab('dashboard')}
+              className={`pb-2.5 border-b-2 flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                tab === 'dashboard' ? 'border-blue-500 text-blue-600 dark:text-blue-400' : 'border-transparent text-slate-500'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>{t.transitModal.tabDashboard}</span>
+              {ownedTransits.length > 0 && (
+                <span className="font-mono tabular-nums text-[11px] opacity-80">
+                  ({ownedTransits.length})
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-5 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-white/10 dark:bg-white/5">
-            <div role="status" className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 font-semibold">
-                {service.state === 'checking' ? (
-                  <Loader2 aria-hidden="true" className="size-4 animate-spin text-blue-600 dark:text-blue-400" />
-                ) : service.state === 'ready' ? (
-                  <Check aria-hidden="true" className="size-4 text-emerald-700 dark:text-emerald-300" />
-                ) : (
-                  <Link2 aria-hidden="true" className="size-4 text-amber-700 dark:text-amber-300" />
-                )}
-                <span>
-                  {service.state === 'checking'
-                    ? zh
-                      ? '正在检查云端中转服务'
-                      : 'Checking Transit storage service'
-                    : service.state === 'ready'
-                      ? zh
-                        ? '云端提取码与直传链接均可用'
-                        : 'Both 6-digit pickup codes and direct links are available'
-                      : zh
-                        ? '云端存储未就绪 · 已自动启用免存储直传链接'
-                        : 'Cloud storage unconfigured · Direct Link mode active'}
-                </span>
-              </div>
-              {service.state === 'error' && (
-                <p className="mt-1 text-slate-700 dark:text-slate-300">
-                  {zh
-                    ? '未检测到云端存储服务（如 Vercel 未绑定 Redis），已自动切换为免存储直传链接，可直接跨设备分享或加密传输。'
-                    : 'No cloud storage detected (e.g. Redis unset on Vercel). Direct Link mode works immediately with zero database.'}
-                </p>
-              )}
+          {/* Local-First Status Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2">
+            <div role="status" className="min-w-0 flex-1 flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
+              <HardDrive aria-hidden="true" className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="truncate">
+                {zh
+                  ? '纯本地存储已就绪（IndexedDB + 离线加密直传 · 无云端依赖）'
+                  : 'Local Storage Ready (IndexedDB + Offline Encrypted Direct Links)'}
+              </span>
             </div>
-            {service.state === 'error' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setService({ state: 'checking' });
-                  setCheckAttempt((attempt) => attempt + 1);
-                }}
-                className="min-h-9 rounded-md px-2.5 font-semibold text-blue-700 hover:bg-blue-100 dark:text-blue-300 dark:hover:bg-blue-500/15 cursor-pointer"
-              >
-                {zh ? '重新检查' : 'Check again'}
-              </button>
+            {localOverview && (
+              <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                {zh
+                  ? `${localOverview.workspaceCount} 存档 · ${formatBytes(localOverview.totalSavedBytes)}`
+                  : `${localOverview.workspaceCount} saved · ${formatBytes(localOverview.totalSavedBytes)}`}
+              </span>
             )}
           </div>
 
           {tab === 'send' && (
             <>
-              <div
-                role="tablist"
-                aria-label={zh ? '传输模式' : 'Transit Mode'}
-                className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 rounded-lg bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sendMode === 'server'}
-                  onClick={() => {
-                    userSelectedModeRef.current = true;
-                    setSendMode('server');
-                    setSendError('');
-                    setCreatedResult(null);
-                  }}
-                  className={`px-3 py-2 rounded-md text-left transition-colors cursor-pointer ${
-                    sendMode === 'server'
-                      ? 'bg-white dark:bg-[#181D29] text-slate-900 dark:text-white shadow-sm font-semibold'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
+              {relayAvailable && (
+                <div
+                  role="tablist"
+                  aria-label={zh ? '传输模式' : 'Transit Mode'}
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 rounded-lg bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10"
                 >
-                  <div className="flex items-center gap-1.5">
-                    <Send className="w-3.5 h-3.5 text-blue-500" />
-                    <span>{zh ? '6 位提取码（云端存储）' : '6-Digit Code (Cloud)'}</span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={sendMode === 'direct'}
-                  onClick={() => {
-                    userSelectedModeRef.current = true;
-                    setSendMode('direct');
-                    setSendError('');
-                    setCreatedResult(null);
-                  }}
-                  className={`px-3 py-2 rounded-md text-left transition-colors cursor-pointer ${
-                    sendMode === 'direct'
-                      ? 'bg-white dark:bg-[#181D29] text-slate-900 dark:text-white shadow-sm font-semibold'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <Link2 className="w-3.5 h-3.5 text-emerald-500" />
-                    <span>{zh ? '免存储直传链接（Vercel 免数据库）' : 'Direct Link (Zero-DB)'}</span>
-                  </div>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sendMode === 'direct'}
+                    onClick={() => {
+                      setSendMode('direct');
+                      setSendError('');
+                      setCreatedResult(null);
+                    }}
+                    className={`px-3 py-2 rounded-md text-left transition-colors cursor-pointer ${
+                      sendMode === 'direct'
+                        ? 'bg-white dark:bg-[#181D29] text-slate-900 dark:text-white shadow-sm font-semibold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <Link2 className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>{zh ? '本地加密直传链接（推荐）' : 'Direct Encrypted Link'}</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sendMode === 'server'}
+                    onClick={() => {
+                      setSendMode('server');
+                      setSendError('');
+                      setCreatedResult(null);
+                    }}
+                    className={`px-3 py-2 rounded-md text-left transition-colors cursor-pointer ${
+                      sendMode === 'server'
+                        ? 'bg-white dark:bg-[#181D29] text-slate-900 dark:text-white shadow-sm font-semibold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <Send className="w-3.5 h-3.5 text-blue-500" />
+                      <span>{zh ? '6 位提取码（本地服务中转）' : '6-Digit Code (Local Relay)'}</span>
+                    </div>
+                  </button>
+                </div>
+              )}
 
               <p className="text-slate-700 dark:text-slate-300">
                 {sendMode === 'direct'
                   ? zh
-                    ? '将内容直接压缩并编码到分享链接中，无需数据库即可在 Vercel 任意设备提取；填写访问密码将使用 AES-256 端到端加密。'
-                    : 'Compresses payload directly into a shareable URL with zero server storage. Optional password enables AES-256-GCM encryption.'
+                    ? '直接在浏览器本地压缩并编码为可分享链接与二维码，无需云端数据库即可跨设备打开；填写访问密码将使用 AES-256-GCM 端到端加密。'
+                    : 'Compresses payload locally into a shareable URL and QR code with zero cloud storage. Optional password enables AES-256-GCM encryption.'
                   : zh
-                    ? '生成提取码后，在接收设备打开同一网站，输入六位数字即可提取。每次最多发送 2 MB。'
-                    : 'Open this site on the receiving device and enter the six-digit pickup code. Each transfer can contain up to 2 MB.'}
+                    ? '生成 6 位数字提取码后，在同一局域网或当前服务下的接收设备输入即可提取。每次最多发送 2 MB。'
+                    : 'Open this app on the receiving device and enter the six-digit pickup code (max 2 MB).'}
               </p>
 
               <div className="space-y-2">
@@ -1206,8 +1262,8 @@ export const TransitModal: React.FC<TransitModalProps> = ({
                 <span>
                   {sendMode === 'direct'
                     ? zh
-                      ? '生成免存储直传链接'
-                      : 'Generate Direct Link'
+                      ? '生成本地直传分享链接'
+                      : 'Generate Direct Share Link'
                     : t.transitModal.generateCode}
                 </span>
               </button>
@@ -1235,7 +1291,7 @@ export const TransitModal: React.FC<TransitModalProps> = ({
                     ) : (
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                          {zh ? '免存储直传链接已就绪' : 'Direct Transit Link Ready'}
+                          {zh ? '本地直传链接已就绪' : 'Direct Transit Link Ready'}
                         </span>
                         {createdResult.encrypted && (
                           <span className="inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-300">
@@ -1291,7 +1347,7 @@ export const TransitModal: React.FC<TransitModalProps> = ({
                       </div>
                     ) : (
                       <div className="text-[11px] text-slate-500">
-                        {zh ? '链接永久有效（不依赖服务器存储空间）' : 'Link never expires (stored directly in URL)'}
+                        {zh ? '链接永久有效（数据自包含于链接，不依赖任何云端空间）' : 'Link never expires (self-contained in URL)'}
                       </div>
                     )}
                   </div>
@@ -1379,9 +1435,17 @@ export const TransitModal: React.FC<TransitModalProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void handleFetchTransit();
                   }}
-                  placeholder={zh ? '输入 6 位提取码，或粘贴直传链接 / 口令' : 'Enter 6-digit code or paste direct link / token'}
+                  placeholder={
+                    relayAvailable
+                      ? zh
+                        ? '粘贴直传链接 / 口令，或输入 6 位提取码'
+                        : 'Paste direct link / token or enter 6-digit code'
+                      : zh
+                        ? '粘贴直传分享链接或直传口令 (ct1:...)'
+                        : 'Paste direct share link or token (ct1:...)'
+                  }
                   className={`flex-1 h-11 px-4 rounded-lg border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-black/30 font-mono ${
-                    /^\d{0,6}$/.test(pickupCode.trim())
+                    /^\d{0,6}$/.test(pickupCode.trim()) && pickupCode.trim().length > 0
                       ? 'text-lg tracking-[0.25em] text-center tabular-nums'
                       : 'text-xs text-left'
                   }`}
@@ -1399,7 +1463,7 @@ export const TransitModal: React.FC<TransitModalProps> = ({
 
               {needsPassword && (
                 <div className="p-4 rounded-lg border border-amber-500/30 bg-amber-500/10 space-y-2.5">
-                  <div className="flex items-center gap-2 text-amber-400 font-medium">
+                  <div className="flex items-center gap-2 text-amber-500 font-medium">
                     <Lock className="w-4 h-4" />
                     <span>{t.transitModal.enterPasswordPrompt}</span>
                   </div>
@@ -1435,7 +1499,7 @@ export const TransitModal: React.FC<TransitModalProps> = ({
               )}
 
               {burnedNotice && (
-                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-between gap-2">
+                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 flex items-center justify-between gap-2">
                   <span>{t.transitModal.burnedNotice}</span>
                   <button
                     type="button"
@@ -1574,6 +1638,182 @@ export const TransitModal: React.FC<TransitModalProps> = ({
             </div>
           )}
 
+          {tab === 'local' && (
+            <div className="space-y-4">
+              <p className="text-slate-600 dark:text-slate-300">{t.transitModal.cloudSyncHint}</p>
+
+              {/* Local Storage Overview Cards */}
+              {localOverview && (
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="p-3 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03]">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {zh ? '本地工作区存档' : 'Local Archives'}
+                    </div>
+                    <div className="mt-1 text-lg font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                      {localOverview.workspaceCount}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03]">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {zh ? '版本快照' : 'Snapshots'}
+                    </div>
+                    <div className="mt-1 text-lg font-mono font-bold tabular-nums text-blue-600 dark:text-blue-400">
+                      {localOverview.snapshotCount}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03]">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {zh ? '已用本地存储' : 'Local Size'}
+                    </div>
+                    <div className="mt-1 text-lg font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {formatBytes(localOverview.totalSavedBytes)}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Save Current Workspace to Local Vault */}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={archiveTitle}
+                  onChange={(e) => setArchiveTitle(e.target.value)}
+                  placeholder={t.transitModal.syncKeyPlaceholder}
+                  className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-black/30"
+                />
+                <button
+                  type="button"
+                  disabled={localLoading}
+                  onClick={() => void handleSaveToLocalVault()}
+                  className="px-4 h-9 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{t.transitModal.saveToCloud}</span>
+                </button>
+              </div>
+
+              {/* Backup / Restore / Persistent Lock Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleExportFullBackup()}
+                    className="h-8 px-3 rounded-lg border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-blue-500" />
+                    <span>{zh ? '导出全部本地备份 (.json)' : 'Export All Backup (.json)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => backupFileInputRef.current?.click()}
+                    className="h-8 px-3 rounded-lg border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>{zh ? '从本地文件恢复' : 'Restore Backup'}</span>
+                  </button>
+                  <input
+                    ref={backupFileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleImportBackupFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleRequestPersistence()}
+                  className={`h-8 px-2.5 rounded-lg border text-[11px] flex items-center gap-1 cursor-pointer ${
+                    localOverview?.persistentGranted
+                      ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+                      : 'border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>
+                    {localOverview?.persistentGranted
+                      ? zh
+                        ? '已锁定本地持久存储'
+                        : 'Persistent Locked'
+                      : zh
+                        ? '开启持久存储保护'
+                        : 'Lock Persistence'}
+                  </span>
+                </button>
+              </div>
+
+              {localError && (
+                <div role="alert" className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300">
+                  {localError}
+                </div>
+              )}
+              {localNotice && (
+                <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
+                  {localNotice}
+                </div>
+              )}
+
+              <div className="divide-y divide-slate-200 dark:divide-white/10 border border-slate-200 dark:border-white/10 rounded-lg">
+                {localWorkspaces.length === 0 ? (
+                  <div className="p-5 text-center text-slate-500 dark:text-slate-400">
+                    {zh
+                      ? '暂无命名本地存档，点击上方「保存到本地存档」即可把当前工作区永久保留在本机浏览器中'
+                      : 'No local archives yet. Click Save to Local Vault to store this workspace offline.'}
+                  </div>
+                ) : (
+                  localWorkspaces.map((item) => (
+                    <div key={item.id} className="p-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] text-slate-500 tabular-nums flex items-center gap-2">
+                          <span className="font-mono uppercase">{item.language}</span>
+                          <span>·</span>
+                          <span>{formatBytes(item.sizeBytes)}</span>
+                          <span>·</span>
+                          <span>{new Date(item.updatedAt).toLocaleString()}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleExportSingleLocalArchive(item)}
+                          title={zh ? '导出 JSON 文件' : 'Export JSON'}
+                          className="p-1.5 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onLoadWorkspace(item.workspace, false);
+                            onClose();
+                          }}
+                          className="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white font-medium cursor-pointer"
+                        >
+                          {t.transitModal.loadFromCloud}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteLocalArchive(item.id)}
+                          title={zh ? '删除存档' : 'Delete archive'}
+                          className="p-1.5 rounded text-rose-500 hover:bg-rose-500/15 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
           {tab === 'dashboard' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1587,7 +1827,7 @@ export const TransitModal: React.FC<TransitModalProps> = ({
                 </div>
                 <button
                   type="button"
-                  disabled={dashboardLoading || ownedTransits.length === 0 || service.state === 'error'}
+                  disabled={dashboardLoading || ownedTransits.length === 0 || !relayAvailable}
                   onClick={() => void refreshDashboard()}
                   className="h-9 px-3 rounded-lg border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-45 font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
@@ -1596,7 +1836,6 @@ export const TransitModal: React.FC<TransitModalProps> = ({
                 </button>
               </div>
 
-              {/* Summary Strip */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03]">
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -1743,7 +1982,7 @@ export const TransitModal: React.FC<TransitModalProps> = ({
                             ) : (
                               <button
                                 type="button"
-                                disabled={Boolean(revokingCode) || service.state === 'error'}
+                                disabled={Boolean(revokingCode) || !relayAvailable}
                                 onClick={() => setConfirmRevokeCode(item.code)}
                                 className="h-8 px-2.5 rounded border border-rose-300 dark:border-rose-500/35 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 disabled:opacity-45 font-medium flex items-center gap-1 cursor-pointer"
                               >
@@ -1807,117 +2046,9 @@ export const TransitModal: React.FC<TransitModalProps> = ({
                             </svg>
                           </div>
                         </div>
-
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                          <span>
-                            {item.payloadType === 'source'
-                              ? zh
-                                ? '源代码'
-                                : 'Source'
-                              : zh
-                                ? '工作区'
-                                : 'Workspace'}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>{item.readOnly ? (zh ? '只读' : 'Read-only') : zh ? '可编辑' : 'Editable'}</span>
-                          {item.hasPassword && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-300">
-                                <Lock className="w-3 h-3" />
-                                <span>{t.transitModal.statusProtected}</span>
-                              </span>
-                            </>
-                          )}
-                          {item.burnAfterRead && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
-                                <Flame className="w-3 h-3" />
-                                <span>{zh ? '阅后即焚' : 'Burn after read'}</span>
-                              </span>
-                            </>
-                          )}
-                        </div>
                       </div>
                     );
                   })
-                )}
-              </div>
-            </div>
-          )}
-
-          {tab === 'cloud' && (
-            <div className="space-y-4">
-              <p className="text-slate-500 dark:text-slate-400">{t.transitModal.cloudSyncHint}</p>
-
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={syncKey}
-                  onChange={(e) => setSyncKey(e.target.value)}
-                  placeholder={t.transitModal.syncKeyPlaceholder}
-                  className="flex-1 h-9 px-3 rounded-lg border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-black/30 font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={() => fetchCloudList()}
-                  className="px-3 h-9 rounded-lg border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
-                >
-                  {locale === 'zh-CN' ? '刷新列表' : 'Refresh'}
-                </button>
-                <button
-                  type="button"
-                  disabled={cloudLoading}
-                  onClick={handleSaveCloud}
-                  className="px-4 h-9 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer"
-                >
-                  {t.transitModal.saveToCloud}
-                </button>
-              </div>
-
-              {cloudError && (
-                <div role="alert" className="text-rose-700 dark:text-rose-300">
-                  {cloudError}
-                </div>
-              )}
-              {cloudNotice && <div className="text-emerald-400">{cloudNotice}</div>}
-
-              <div className="divide-y divide-slate-200 dark:divide-white/10 border border-slate-200 dark:border-white/10 rounded-lg">
-                {cloudItems.length === 0 ? (
-                  <div className="p-4 text-center text-slate-500">
-                    {locale === 'zh-CN' ? '暂无云端记录或请先点击「刷新列表」' : 'No cloud workspaces loaded yet'}
-                  </div>
-                ) : (
-                  cloudItems.map((item) => (
-                    <div key={item.id} className="p-3 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="font-semibold">{item.title}</div>
-                        <div className="text-[11px] text-slate-500 tabular-nums">
-                          {new Date(item.updatedAt).toLocaleString()}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onLoadWorkspace(item.workspace, false);
-                            onClose();
-                          }}
-                          className="px-3 py-1 rounded bg-blue-600 text-white cursor-pointer"
-                        >
-                          {t.transitModal.loadFromCloud}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCloud(item.id)}
-                          className="p-1.5 rounded text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
                 )}
               </div>
             </div>

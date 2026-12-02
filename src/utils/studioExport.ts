@@ -1,6 +1,12 @@
-import { toJpeg, toPng, toSvg } from 'html-to-image';
+import { toCanvas, toSvg } from 'html-to-image';
 import { SceneSchema } from '../types/algorithmStudio';
 import { encodeCanvasFramesToGif } from './gifEncoder';
+import {
+  canvasToBlob,
+  getFastFontEmbedCss,
+  triggerBlobDownload,
+  waitForFastPaint,
+} from './exportImage';
 
 export type StudioExportTarget =
   | 'currentStep'
@@ -56,25 +62,13 @@ export const STUDIO_EXPORT_TEMPLATES: Array<{
   { id: 'state-trace', nameZh: '状态推演', nameEn: 'State Trace', bg: '#0C121D', fg: '#E2E8F0', border: '#10B981' },
 ];
 
-function downloadBlobOrUrl(href: string, filename: string, isObjectUrl = false): void {
+function downloadDataUrl(href: string, filename: string): void {
   const a = document.createElement('a');
   a.href = href;
   a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  if (isObjectUrl) {
-    setTimeout(() => URL.revokeObjectURL(href), 1500);
-  }
-}
-
-function loadImg(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = src;
-  });
 }
 
 export function generateInteractiveStepHtml(scene: SceneSchema, includeAuthor: boolean): string {
@@ -167,15 +161,18 @@ export async function captureNodeToImageData(
   scale = 1,
   targetW = 840
 ): Promise<ImageData> {
-  const pngUrl = await toPng(node, {
+  const fontEmbedCSS = await getFastFontEmbedCss(node);
+  const srcCanvas = await toCanvas(node, {
     pixelRatio: scale,
-    cacheBust: true,
+    cacheBust: false,
+    preferredFontFormat: 'woff2',
+    fontEmbedCSS: fontEmbedCSS || undefined,
+    skipFonts: !fontEmbedCSS,
     backgroundColor: '#0F141E',
     filter: (el: HTMLElement) => el?.dataset?.exportIgnore !== 'true',
   });
-  const img = await loadImg(pngUrl);
-  const aspect = img.height / Math.max(1, img.width);
-  const w = Math.min(targetW, img.width);
+  const aspect = srcCanvas.height / Math.max(1, srcCanvas.width);
+  const w = Math.min(targetW, srcCanvas.width);
   const h = Math.max(120, Math.round(w * aspect));
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -183,7 +180,7 @@ export async function captureNodeToImageData(
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#0F141E';
   ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(img, 0, 0, w, h);
+  ctx.drawImage(srcCanvas, 0, 0, w, h);
   return ctx.getImageData(0, 0, w, h);
 }
 
@@ -191,6 +188,7 @@ export async function exportStudioSingleNode(
   node: HTMLElement,
   config: StudioExportConfig
 ): Promise<void> {
+  await waitForFastPaint();
   const safeBase =
     (config.fileName || 'yanpb-algo-studio')
       .trim()
@@ -202,66 +200,68 @@ export async function exportStudioSingleNode(
   const rect = node.getBoundingClientRect();
   const width = Math.ceil(Math.max(node.scrollWidth, node.offsetWidth, rect.width));
   const height = Math.ceil(Math.max(node.scrollHeight, node.offsetHeight, rect.height));
+  const fontEmbedCSS = await getFastFontEmbedCss(node);
   const opts = {
     pixelRatio: config.scale,
-    cacheBust: true,
+    cacheBust: false,
+    preferredFontFormat: 'woff2' as const,
+    fontEmbedCSS: fontEmbedCSS || undefined,
+    skipFonts: !fontEmbedCSS,
     width: Math.max(1, width),
     height: Math.max(1, height),
     style: {
       margin: '0',
       transform: 'none',
     },
-    backgroundColor: config.transparent && config.format !== 'jpeg' ? undefined : '#0F141E',
+    backgroundColor:
+      config.transparent && config.format !== 'jpeg'
+        ? undefined
+        : '#0F141E',
     filter: (el: HTMLElement) => el?.dataset?.exportIgnore !== 'true',
   };
 
   if (config.format === 'svg') {
     const svgUrl = await toSvg(node, opts);
-    downloadBlobOrUrl(svgUrl, `${safeBase}.svg`);
+    downloadDataUrl(svgUrl, `${safeBase}.svg`);
     return;
   }
+
+  const renderedCanvas = await toCanvas(node, opts);
 
   if (config.format === 'jpeg') {
-    const jpgUrl = await toJpeg(node, { ...opts, quality: 0.94, backgroundColor: '#0F141E' });
-    downloadBlobOrUrl(jpgUrl, `${safeBase}.jpg`);
+    const blob = await canvasToBlob(renderedCanvas, 'image/jpeg', 0.94);
+    triggerBlobDownload(blob, `${safeBase}.jpg`);
     return;
   }
 
-  const pngUrl = await toPng(node, opts);
   if (config.format === 'webp') {
-    const img = await loadImg(pngUrl);
-    const canvas = document.createElement('canvas');
-    canvas.width = img.width;
-    canvas.height = img.height;
-    const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(img, 0, 0);
-    const webpUrl = canvas.toDataURL('image/webp', 0.92);
-    downloadBlobOrUrl(webpUrl, `${safeBase}.webp`);
+    const blob = await canvasToBlob(renderedCanvas, 'image/webp', 0.92);
+    triggerBlobDownload(blob, `${safeBase}.webp`);
     return;
   }
 
   if (config.format === 'a4-print') {
-    // Generate crisp A4 paginated PNG sheets + trigger browser print dialog cleanly (no window.open)
-    const img = await loadImg(pngUrl);
-    const pageW = img.width;
+    const pageW = renderedCanvas.width;
     const pageH = Math.round(pageW * 1.4142);
-    const total = Math.max(1, Math.ceil(img.height / pageH));
+    const total = Math.max(1, Math.ceil(renderedCanvas.height / pageH));
     for (let p = 0; p < total; p++) {
       const sy = p * pageH;
-      const sliceH = Math.min(pageH, img.height - sy);
-      const canvas = document.createElement('canvas');
-      canvas.width = pageW;
-      canvas.height = pageH;
-      const ctx = canvas.getContext('2d')!;
+      const sliceH = Math.min(pageH, renderedCanvas.height - sy);
+      const pageCanvas = document.createElement('canvas');
+      pageCanvas.width = pageW;
+      pageCanvas.height = pageH;
+      const ctx = pageCanvas.getContext('2d')!;
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, pageW, pageH);
-      ctx.drawImage(img, 0, sy, pageW, sliceH, 0, 0, pageW, sliceH);
-      downloadBlobOrUrl(canvas.toDataURL('image/png'), `${safeBase}-A4-p${p + 1}.png`);
+      ctx.drawImage(renderedCanvas, 0, sy, pageW, sliceH, 0, 0, pageW, sliceH);
+      const pageBlob = await canvasToBlob(pageCanvas, 'image/png', 1);
+      triggerBlobDownload(pageBlob, `${safeBase}-A4-p${p + 1}.png`);
     }
     return;
   }
 
-  downloadBlobOrUrl(pngUrl, `${safeBase}.png`);
+  const pngBlob = await canvasToBlob(renderedCanvas, 'image/png', 1);
+  triggerBlobDownload(pngBlob, `${safeBase}.png`);
 }
 
 export async function exportStudioAnimatedGif(
@@ -281,10 +281,9 @@ export async function exportStudioAnimatedGif(
   }
   if (frames.length === 0) throw new Error('No step frames captured');
   const blob = encodeCanvasFramesToGif(frames);
-  const url = URL.createObjectURL(blob);
   const safeBase = (fileName || 'yanpb-algo-animation').replace(
     /[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g,
     '-'
   );
-  downloadBlobOrUrl(url, `${safeBase}.gif`, true);
+  triggerBlobDownload(blob, `${safeBase}.gif`);
 }

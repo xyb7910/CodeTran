@@ -59,6 +59,7 @@ export const DataStructureVisualizer: React.FC<DataStructureVisualizerProps> = (
 
   const [selectedVar, setSelectedVar] = useState<string>('');
   const [roleOverride, setRoleOverride] = useState<VizRole>('auto');
+  const [oneBasedView, setOneBasedView] = useState(false);
   const [zoom, setZoom] = useState(1);
   const svgRef = useRef<SVGSVGElement>(null);
 
@@ -159,6 +160,20 @@ export const DataStructureVisualizer: React.FC<DataStructureVisualizerProps> = (
         </div>
 
         <div className="flex items-center gap-1">
+          {(effectiveRole === 'array' || effectiveRole === 'matrix') && (
+            <button
+              type="button"
+              onClick={() => setOneBasedView((v) => !v)}
+              title={zh ? '切换是否隐藏第 0 位哨兵元素，便于观察 1-indexed (1..n) 数组与 DP 表' : 'Toggle 1..n view (skip index 0)'}
+              className={`h-7 px-2 rounded border font-mono text-[11px] cursor-pointer transition-colors ${
+                oneBasedView
+                  ? 'border-amber-500/45 bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold'
+                  : 'border-slate-300 dark:border-white/15 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10'
+              }`}
+            >
+              {oneBasedView ? '1..n' : '0..n-1'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
@@ -194,87 +209,105 @@ export const DataStructureVisualizer: React.FC<DataStructureVisualizerProps> = (
       {/* Render Stage */}
       <div className="flex-1 overflow-auto p-2 rounded-lg bg-slate-50 dark:bg-black/25 border border-slate-200 dark:border-white/10">
         <div style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}>
-          {effectiveRole === 'array' && Array.isArray(value) && (
-            <div className="space-y-2">
-              <div className="text-[11px] font-mono text-slate-500">
-                {effectiveVar}[0..{Math.max(0, value.length - 1)}] ({value.length} items)
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {value.slice(0, 64).map((item, idx) => {
-                  const matchedPtrs = activePointers.filter((p) => p.val === idx);
-                  const isChanged = currentStep.changedKeys.includes(effectiveVar);
-                  return (
-                    <div key={idx} className="flex flex-col items-center">
-                      <div
-                        className={`min-w-[40px] px-2 py-1.5 rounded border text-center font-mono text-xs font-semibold tabular-nums ${
-                          matchedPtrs.length > 0
-                            ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                            : isChanged
-                              ? 'border-blue-500/40 bg-blue-500/10 text-slate-800 dark:text-slate-100'
-                              : 'border-slate-300 dark:border-white/15 bg-white dark:bg-[#161B26] text-slate-800 dark:text-slate-100'
-                        }`}
-                      >
-                        {typeof item === 'object' ? JSON.stringify(item) : String(item)}
+          {effectiveRole === 'array' && Array.isArray(value) && (() => {
+            const startIdx = oneBasedView && value.length > 1 ? 1 : 0;
+            const visibleItems = value.slice(startIdx, startIdx + 64);
+            return (
+              <div className="space-y-2">
+                <div className="text-[11px] font-mono text-slate-500">
+                  {effectiveVar}[{startIdx}..{Math.max(startIdx, value.length - 1)}] ({value.length} items)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {visibleItems.map((item, offset) => {
+                    const realIdx = startIdx + offset;
+                    const matchedPtrs = activePointers.filter((p) => p.val === realIdx);
+                    const isChanged = currentStep.changedKeys.includes(effectiveVar);
+                    return (
+                      <div key={realIdx} className="flex flex-col items-center">
+                        <div
+                          className={`min-w-[40px] px-2 py-1.5 rounded border text-center font-mono text-xs font-semibold tabular-nums ${
+                            matchedPtrs.length > 0
+                              ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : isChanged
+                                ? 'border-blue-500/40 bg-blue-500/10 text-slate-800 dark:text-slate-100'
+                                : 'border-slate-300 dark:border-white/15 bg-white dark:bg-[#161B26] text-slate-800 dark:text-slate-100'
+                          }`}
+                        >
+                          {typeof item === 'object' ? JSON.stringify(item) : String(item)}
+                        </div>
+                        <span className="text-[10px] font-mono text-slate-400 mt-0.5">{realIdx}</span>
+                        {matchedPtrs.length > 0 && (
+                          <span className="text-[10px] font-mono font-bold text-amber-600 dark:text-amber-400">
+                            ↑{matchedPtrs.map((p) => p.name).join(',')}
+                          </span>
+                        )}
                       </div>
-                      <span className="text-[10px] font-mono text-slate-400 mt-0.5">{idx}</span>
-                      {matchedPtrs.length > 0 && (
-                        <span className="text-[10px] font-mono font-bold text-amber-600 dark:text-amber-400">
-                          ↑{matchedPtrs.map((p) => p.name).join(',')}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-                {value.length > 64 && (
-                  <span className="self-center text-[11px] text-slate-400 px-2">
-                    +{value.length - 64} more
-                  </span>
-                )}
+                    );
+                  })}
+                  {value.length - startIdx > 64 && (
+                    <span className="self-center text-[11px] text-slate-400 px-2">
+                      +{value.length - startIdx - 64} more
+                    </span>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
-          {effectiveRole === 'matrix' && is2DArray(value) && (
-            <div className="overflow-auto">
-              <table className="border-collapse font-mono text-[11px] tabular-nums">
-                <thead>
-                  <tr>
-                    <th className="p-1 text-slate-400" />
-                    {value[0].slice(0, 24).map((_, cIdx) => (
-                      <th key={cIdx} className="px-2 py-1 text-slate-400 font-normal">
-                        {cIdx}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {value.slice(0, 24).map((row, rIdx) => (
-                    <tr key={rIdx}>
-                      <td className="px-2 py-1 text-slate-400 text-right">{rIdx}</td>
-                      {row.slice(0, 24).map((cell, cIdx) => {
-                        const iHit = activePointers.some((p) => (p.name === 'i' || p.name === 'r') && p.val === rIdx);
-                        const jHit = activePointers.some((p) => (p.name === 'j' || p.name === 'c') && p.val === cIdx);
+          {effectiveRole === 'matrix' && is2DArray(value) && (() => {
+            const rowStart = oneBasedView && value.length > 1 ? 1 : 0;
+            const colStart = oneBasedView && value[0].length > 1 ? 1 : 0;
+            const rows = value.slice(rowStart, rowStart + 24);
+            const cols = value[0].slice(colStart, colStart + 24);
+            return (
+              <div className="overflow-auto">
+                <table className="border-collapse font-mono text-[11px] tabular-nums">
+                  <thead>
+                    <tr>
+                      <th className="p-1 text-slate-400" />
+                      {cols.map((_, cOffset) => {
+                        const cIdx = colStart + cOffset;
                         return (
-                          <td
-                            key={cIdx}
-                            className={`px-2 py-1 border border-slate-200 dark:border-white/10 text-center min-w-[32px] ${
-                              iHit && jHit
-                                ? 'bg-amber-500/25 font-bold text-amber-700 dark:text-amber-200'
-                                : iHit || jHit
-                                  ? 'bg-blue-500/10'
-                                  : 'bg-white dark:bg-[#161B26]'
-                            }`}
-                          >
-                            {typeof cell === 'object' ? JSON.stringify(cell) : String(cell)}
-                          </td>
+                          <th key={cIdx} className="px-2 py-1 text-slate-400 font-normal">
+                            {cIdx}
+                          </th>
                         );
                       })}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </thead>
+                  <tbody>
+                    {rows.map((row, rOffset) => {
+                      const rIdx = rowStart + rOffset;
+                      return (
+                        <tr key={rIdx}>
+                          <td className="px-2 py-1 text-slate-400 text-right">{rIdx}</td>
+                          {row.slice(colStart, colStart + 24).map((cell, cOffset) => {
+                            const cIdx = colStart + cOffset;
+                            const iHit = activePointers.some((p) => (p.name === 'i' || p.name === 'r') && p.val === rIdx);
+                            const jHit = activePointers.some((p) => (p.name === 'j' || p.name === 'c') && p.val === cIdx);
+                            return (
+                              <td
+                                key={cIdx}
+                                className={`px-2 py-1 border border-slate-200 dark:border-white/10 text-center min-w-[32px] ${
+                                  iHit && jHit
+                                    ? 'bg-amber-500/25 font-bold text-amber-700 dark:text-amber-200'
+                                    : iHit || jHit
+                                      ? 'bg-blue-500/10'
+                                      : 'bg-white dark:bg-[#161B26]'
+                                }`}
+                              >
+                                {typeof cell === 'object' ? JSON.stringify(cell) : String(cell)}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
 
           {(effectiveRole === 'stack' || effectiveRole === 'queue') && Array.isArray(value) && (
             <div className="space-y-2">

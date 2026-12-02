@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Download, Loader2, X } from 'lucide-react';
 import { SceneSchema } from '../../types/algorithmStudio';
 import { Locale } from '../../types/workspace';
@@ -12,7 +12,7 @@ import {
   exportStudioSingleNode,
   generateInteractiveStepHtml,
 } from '../../utils/studioExport';
-import { sanitizeExportFileName } from '../../utils/exportImage';
+import { prewarmExportFontCache, sanitizeExportFileName } from '../../utils/exportImage';
 
 interface StudioExportModalProps {
   locale: Locale;
@@ -52,6 +52,10 @@ export const StudioExportModal: React.FC<StudioExportModalProps> = ({
     scene.artboards.find((a) => a.id === scene.activeArtboardId) || scene.artboards[0];
   const isOversized =
     activeBoard && (activeBoard.width * scale > 4800 || activeBoard.height * scale > 4800);
+
+  useEffect(() => {
+    prewarmExportFontCache(getCaptureNode(target));
+  }, [getCaptureNode, target]);
 
   const toggleStepIdx = (idx: number) => {
     setSelectedStepIndices((prev) =>

@@ -16,6 +16,7 @@ import {
   Keyboard,
   Layers,
   Loader2,
+  Pause,
   Play,
   Plus,
   RotateCcw,
@@ -27,6 +28,7 @@ import {
   Trash2,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import { Locale, ProgrammingLanguage, UIThemeMode, WorkspaceDocument } from '../../types/workspace';
 import {
@@ -45,6 +47,7 @@ import {
 import { IDE_THEME_PRESETS, resolveIdeThemePreset } from '../../constants/ideThemes';
 import { getIdeFileExtension, toWorkspaceProgrammingLanguage } from '../../utils/ideProjectStorage';
 import { traceCodeInSandbox } from '../../utils/codeSandbox';
+import { codeTransitExecutionProvider } from '../../utils/executionService';
 import { evaluateWatchExpression } from '../../utils/safeExprEvaluator';
 import { tokenizeCodeLine } from '../../utils/syntaxTokenizer';
 import { isTextInputTarget, matchesKeybinding } from '../../utils/ideShortcuts';
@@ -61,7 +64,7 @@ import { MemoryInspectorPanel, TraceExplorerPanel } from './debug/MemoryAndTrace
 interface DebugStudioProps {
   locale: Locale;
   themeMode: UIThemeMode;
-  workspace: WorkspaceDocument;
+  workspace?: WorkspaceDocument;
   project: IdeProject;
   capabilities: ExecCapabilities | null;
   initialTab?: DebugWorkspaceTab;
@@ -114,7 +117,6 @@ function formatDebugValue(val: unknown): { text: string; typeLabel: string } {
 export const DebugStudio: React.FC<DebugStudioProps> = ({
   locale,
   themeMode,
-  workspace,
   project,
   capabilities,
   initialTab = 'debugger',
@@ -137,6 +139,9 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
   const [trace, setTrace] = useState<DebugTraceResult | null>(null);
   const [tracing, setTracing] = useState(false);
   const [stepIndex, setStepIndex] = useState<number>(0);
+  const [autoPlaying, setAutoPlaying] = useState(false);
+  const [playSpeed, setPlaySpeed] = useState<1 | 2 | 5>(1);
+  const [runningAsan, setRunningAsan] = useState(false);
   const [selectedFrameIdx, setSelectedFrameIdx] = useState<number>(0);
   const [inspectorTab, setInspectorTab] = useState<InspectorSubTab>('variables');
   const [editMode, setEditMode] = useState(false);
@@ -244,6 +249,7 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
     async (customStdin?: string) => {
       if (tracing || !activeFile) return;
       setTracing(true);
+      setAutoPlaying(false);
       setEditMode(false);
       try {
         const stdin = customStdin !== undefined ? customStdin : project.stdinText;
@@ -267,6 +273,7 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
   );
 
   const handleStopDebug = useCallback(() => {
+    setAutoPlaying(false);
     setTrace(null);
     setStepIndex(0);
     setSelectedFrameIdx(0);
@@ -319,6 +326,111 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
     }
     setStepIndex(trace.steps.length - 1);
   }, [trace, stepIndex, shouldHitBreakpoint]);
+
+  const handleStepToNextChange = useCallback(() => {
+    if (!trace || trace.steps.length === 0) return;
+    for (let i = stepIndex + 1; i < trace.steps.length; i++) {
+      const s = trace.steps[i];
+      if (s.changedKeys.length > 0 || shouldHitBreakpoint(s)) {
+        setStepIndex(i);
+        return;
+      }
+    }
+    setStepIndex(trace.steps.length - 1);
+  }, [trace, stepIndex, shouldHitBreakpoint]);
+
+  const handleRunToLine = useCallback(
+    async (targetLine: number) => {
+      setAutoPlaying(false);
+      if (trace && trace.steps.length > 0) {
+        const nextIdx = trace.steps.findIndex((s, i) => i > stepIndex && s.line === targetLine);
+        if (nextIdx >= 0) {
+          setStepIndex(nextIdx);
+          return;
+        }
+        const wrapIdx = trace.steps.findIndex((s) => s.line === targetLine);
+        if (wrapIdx >= 0) {
+          setStepIndex(wrapIdx);
+          return;
+        }
+        onNotify(zh ? `当前输入执行路径未经过第 ${targetLine} 行` : `Line ${targetLine} was not executed`);
+        return;
+      }
+      if (tracing || !activeFile) return;
+      setTracing(true);
+      setEditMode(false);
+      try {
+        const res = await traceCodeInSandbox(activeFile.content, fileLanguage, project.stdinText, 2500);
+        setTrace(res);
+        const hit = res.steps.findIndex((s) => s.line === targetLine);
+        setStepIndex(hit >= 0 ? hit : 0);
+        if (res.ok && hit < 0) {
+          onNotify(zh ? `当前输入执行路径未经过第 ${targetLine} 行` : `Line ${targetLine} was not executed`);
+        }
+      } finally {
+        setTracing(false);
+      }
+    },
+    [trace, stepIndex, tracing, activeFile, fileLanguage, project.stdinText, zh, onNotify]
+  );
+
+  const handleRunAsanCheck = useCallback(async () => {
+    if (runningAsan) return;
+    setRunningAsan(true);
+    try {
+      const res = await codeTransitExecutionProvider.compileAndRun({
+        project: {
+          ...project,
+          compilerProfile: {
+            ...project.compilerProfile,
+            sanitizer: true,
+            debugInfo: true,
+            optimization: project.compilerProfile.optimization === '-O0' ? '-O1' : project.compilerProfile.optimization,
+          },
+        },
+        cases: [{ id: 'asan-debug', input: project.stdinText || '' }],
+      });
+      setLastSanitizerResult(res);
+      if (!res.ok || (res.sanitizerFindings && res.sanitizerFindings.length > 0)) {
+        setActiveTab('memory');
+        onNotify(
+          zh
+            ? `ASan 检测到异常：${res.sanitizerFindings?.[0]?.summary || res.status || 'RE'}`
+            : `ASan found issue: ${res.sanitizerFindings?.[0]?.summary || res.status}`
+        );
+      } else {
+        onNotify(
+          zh
+            ? `ASan + UBSan 检查通过 (${res.durationMs} ms)`
+            : `ASan + UBSan passed (${res.durationMs} ms)`
+        );
+      }
+    } finally {
+      setRunningAsan(false);
+    }
+  }, [runningAsan, project, zh, onNotify]);
+
+  // Auto-play trace stepper
+  useEffect(() => {
+    if (!autoPlaying || !trace || trace.steps.length === 0) return;
+    if (stepIndex >= trace.steps.length - 1) {
+      setAutoPlaying(false);
+      return;
+    }
+    const intervalMs = playSpeed === 5 ? 95 : playSpeed === 2 ? 230 : 480;
+    const id = window.setTimeout(() => {
+      const nextIdx = stepIndex + 1;
+      if (nextIdx >= trace.steps.length) {
+        setAutoPlaying(false);
+        return;
+      }
+      setStepIndex(nextIdx);
+      if (shouldHitBreakpoint(trace.steps[nextIdx])) {
+        setAutoPlaying(false);
+      }
+    }, intervalMs);
+    return () => window.clearTimeout(id);
+  }, [autoPlaying, trace, stepIndex, playSpeed, shouldHitBreakpoint]);
 
   const toggleBreakpoint = useCallback(
     (line: number) => {
@@ -824,6 +936,59 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                   <span className="hidden xl:inline">{zh ? '步出' : 'Out'}</span>
                 </button>
 
+                <button
+                  type="button"
+                  disabled={!hasSteps || stepIndex >= (trace?.steps.length ?? 1) - 1}
+                  onClick={handleStepToNextChange}
+                  title={zh ? '跳到下次变量突变（跳过无关循环迭代）' : 'Jump to next variable change'}
+                  className="h-8 px-2.5 rounded-lg border border-amber-500/35 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-35 text-xs font-medium flex items-center gap-1 cursor-pointer"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span className="hidden 2xl:inline">{zh ? '变量突变' : 'Next Diff'}</span>
+                </button>
+
+                {hasSteps && (
+                  <div className="flex items-center border border-slate-300 dark:border-white/15 rounded-lg overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setAutoPlaying((p) => !p)}
+                      title={autoPlaying ? (zh ? '暂停回放' : 'Pause') : zh ? '自动逐步回放' : 'Auto-Play Steps'}
+                      className="h-8 px-2 hover:bg-slate-100 dark:hover:bg-white/10 text-xs flex items-center gap-1 cursor-pointer"
+                    >
+                      {autoPlaying ? (
+                        <Pause className="w-3.5 h-3.5 text-amber-500" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 text-emerald-500" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPlaySpeed((s) => (s === 1 ? 2 : s === 2 ? 5 : 1))
+                      }
+                      className="h-8 px-1.5 border-l border-slate-300 dark:border-white/15 font-mono text-[10px] tabular-nums hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+                      title={zh ? '切换回放速度' : 'Toggle playback speed'}
+                    >
+                      {playSpeed}x
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={runningAsan}
+                  onClick={() => void handleRunAsanCheck()}
+                  title={zh ? '使用原生 GCC ASan + UBSan 检查数组越界与未定义行为' : 'Run Native ASan + UBSan Check'}
+                  className="h-8 px-2.5 rounded-lg border border-rose-500/35 text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 disabled:opacity-45 text-xs font-medium flex items-center gap-1 cursor-pointer"
+                >
+                  {runningAsan ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden xl:inline">ASan</span>
+                </button>
+
                 {hasSteps && (
                   <button
                     type="button"
@@ -1071,7 +1236,7 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                                   ? 'rgba(59, 130, 246, 0.12)'
                                   : undefined,
                           }}
-                          className="flex items-stretch min-h-[24px] px-2 transition-colors hover:bg-slate-500/10 cursor-pointer"
+                          className="group flex items-stretch min-h-[24px] px-2 transition-colors hover:bg-slate-500/10 cursor-pointer"
                         >
                           <button
                             type="button"
@@ -1115,7 +1280,7 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                             {isActive && bp ? <Play className="w-2.5 h-2.5 fill-amber-500" /> : null}
                           </span>
 
-                          <pre className="flex-1 whitespace-pre overflow-x-visible pr-4">
+                          <pre className="flex-1 whitespace-pre overflow-x-visible pr-2">
                             {tokens.map((tok, tIdx) => (
                               <span
                                 key={tIdx}
@@ -1129,6 +1294,20 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                               </span>
                             ))}
                           </pre>
+
+                          {lineText.trim() && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleRunToLine(lineNum);
+                              }}
+                              title={zh ? `运行到第 ${lineNum} 行` : `Run to line ${lineNum}`}
+                              className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity px-1.5 my-0.5 rounded bg-amber-500/15 text-amber-500 hover:bg-amber-500/25 text-[10px] font-sans font-medium shrink-0 cursor-pointer"
+                            >
+                              {zh ? '到此行' : 'Here'}
+                            </button>
+                          )}
                         </div>
                       );
                     })}
@@ -1236,6 +1415,12 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                               const fmt = formatDebugValue(val);
                               const isChanged =
                                 selectedFrameIdx === 0 && currentStep.changedKeys.includes(name);
+                              const prevVal =
+                                isChanged && stepIndex > 0 && trace
+                                  ? trace.steps[stepIndex - 1]?.locals[name]
+                                  : undefined;
+                              const prevFmt =
+                                isChanged && prevVal !== undefined ? formatDebugValue(prevVal) : null;
                               return (
                                 <div
                                   key={name}
@@ -1255,7 +1440,13 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
                                     </span>
                                     <span className="text-[10px] text-slate-400">{fmt.typeLabel}</span>
                                   </div>
-                                  <span className="text-right break-all text-slate-800 dark:text-slate-200">
+                                  <span className="text-right break-all text-slate-800 dark:text-slate-200 tabular-nums">
+                                    {prevFmt && (
+                                      <span className="text-slate-400 line-through mr-1.5 text-[11px]">
+                                        {prevFmt.text}
+                                      </span>
+                                    )}
+                                    {prevFmt && <span className="text-amber-500 mr-1.5">→</span>}
                                     {fmt.text}
                                   </span>
                                 </div>
@@ -1433,26 +1624,41 @@ export const DebugStudio: React.FC<DebugStudioProps> = ({
 
                 {/* Stdin & Live Step Stdout */}
                 <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#11151E] overflow-hidden flex flex-col">
-                  <div className="px-4 py-2 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2 text-xs font-semibold">
+                  <div className="px-4 py-2 border-b border-slate-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
                     <span className="flex items-center gap-1.5">
                       <Terminal className="w-3.5 h-3.5 text-emerald-500" />
                       <span>{zh ? '标准输入与实时单步输出' : 'Stdin & Live Step Stdout'}</span>
                     </span>
-                    {workspace.samplesData.cases.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTrace(null);
-                          onUpdateProject((p) => ({
-                            ...p,
-                            stdinText: workspace.samplesData.cases[0].input,
-                          }));
-                        }}
-                        className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                      >
-                        {zh ? '载入样例 #1' : 'Load Sample #1'}
-                      </button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {project.testCases.slice(0, 3).map((tc, idx) => (
+                        <button
+                          key={tc.id}
+                          type="button"
+                          onClick={() => {
+                            setTrace(null);
+                            onUpdateProject((p) => ({ ...p, stdinText: tc.input }));
+                          }}
+                          className="text-[11px] font-mono font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          {zh ? `样例 #${idx + 1}` : `#${idx + 1}`}
+                        </button>
+                      ))}
+                      {project.counterexamples.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTrace(null);
+                            onUpdateProject((p) => ({
+                              ...p,
+                              stdinText: project.counterexamples[0].input,
+                            }));
+                          }}
+                          className="text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer ml-1"
+                        >
+                          {zh ? '载入反例 #1' : 'Counterexample #1'}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">

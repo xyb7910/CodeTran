@@ -115,6 +115,7 @@ export interface IdeRunResult {
   compileStderr?: string;
   compileCommand?: string;
   durationMs: number;
+  memoryKb?: number;
   exitCode: number | null;
   isCompileError?: boolean;
   errorLine?: number;
@@ -382,7 +383,7 @@ export interface ExecutionProvider {
     cases: Array<{ id: string; input: string; expectedOutput?: string; diffMode?: 'line' | 'char' | 'token' | 'float'; epsilon?: number }>;
     compileOnly?: boolean;
     jobId?: string;
-  }): Promise<IdeRunResult & { caseResults?: Array<{ id: string; status: ExecVerdictStatus; stdout: string; stderr: string; durationMs: number; sanitizerFindings?: SanitizerFinding[] }> }>;
+  }): Promise<IdeRunResult & { caseResults?: Array<{ id: string; status: ExecVerdictStatus; stdout: string; stderr: string; durationMs: number; memoryKb?: number; sanitizerFindings?: SanitizerFinding[] }> }>;
   cancel(jobId: string): Promise<void>;
 }
 

@@ -77,11 +77,12 @@ import {
 } from './ide/IdeDialogs';
 import { isTextInputTarget, matchesKeybinding } from '../../utils/ideShortcuts';
 import { UserAIConfigStore } from '../../types/aiConfig';
+import { IDE_STARTER_TEMPLATES } from '../../constants/ideStarters';
 
 interface IdeStudioProps {
   locale: Locale;
   themeMode: UIThemeMode;
-  workspace: WorkspaceDocument;
+  workspace?: WorkspaceDocument;
   projects: IdeProject[];
   project: IdeProject;
   aiStore: UserAIConfigStore;
@@ -92,6 +93,7 @@ interface IdeStudioProps {
   onCreateProject: () => void;
   onDuplicateProject: () => void;
   onDeleteProject: (projectId: string) => void;
+  onPullFromCodeStudio?: () => void;
   onSyncCodeToWorkspace: (code: string, lang: ProgrammingLanguage, fileName: string) => void;
   onSyncSampleActuals: (updates: Array<{ sampleId: string; actualOutput: string }>) => void;
   onOpenDebuggerTab: (tab: DebugWorkspaceTab) => void;
@@ -102,7 +104,6 @@ interface IdeStudioProps {
 export const IdeStudio: React.FC<IdeStudioProps> = ({
   locale,
   themeMode,
-  workspace,
   projects,
   project,
   aiStore,
@@ -113,6 +114,7 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
   onCreateProject,
   onDuplicateProject,
   onDeleteProject,
+  onPullFromCodeStudio,
   onSyncCodeToWorkspace,
   onSyncSampleActuals,
   onOpenDebuggerTab,
@@ -281,15 +283,27 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
   );
 
   const handleCompileOrRun = useCallback(
-    async (compileOnly = false) => {
+    async (compileOnly = false, forceSanitizer = false) => {
       if (execStatus === 'Compiling' || execStatus === 'Running') return;
       const jobId = `ide-${Date.now()}`;
       activeJobIdRef.current = jobId;
       setExecStatus(compileOnly ? 'Compiling' : 'Running');
 
       try {
+        const effectiveProject: IdeProject = forceSanitizer
+          ? {
+              ...project,
+              compilerProfile: {
+                ...project.compilerProfile,
+                sanitizer: true,
+                debugInfo: true,
+                optimization: project.compilerProfile.optimization === '-O0' ? '-O1' : project.compilerProfile.optimization,
+              },
+            }
+          : project;
+
         const res = await codeTransitExecutionProvider.compileAndRun({
-          project,
+          project: effectiveProject,
           cases: compileOnly ? [] : [{ id: 'stdin', input: project.stdinText || '' }],
           compileOnly,
           jobId,
@@ -379,6 +393,7 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
               stderr: cr.stderr,
               status,
               durationMs: cr.durationMs,
+              memoryKb: cr.memoryKb ?? tc.memoryKb ?? 0,
               stale: false,
             };
           }),
@@ -765,12 +780,20 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
               { label: zh ? '新建竞赛工程' : 'New Project', onClick: onCreateProject },
               { label: zh ? '保存工程 (Ctrl+S)' : 'Save All', onClick: handleSaveAll },
               { label: zh ? '导出为 ZIP 压缩包' : 'Export Project ZIP', onClick: () => void handleExportZip() },
+              ...(onPullFromCodeStudio
+                ? [
+                    {
+                      label: zh ? '从 Code Studio 导入源码与样例' : 'Import from Code Studio',
+                      onClick: onPullFromCodeStudio,
+                    },
+                  ]
+                : []),
               {
-                label: zh ? '同步主代码至 Code Studio' : 'Sync to Code Studio',
+                label: zh ? '导出主代码至 Code Studio' : 'Export to Code Studio',
                 onClick: () => {
                   if (!activeFile) return;
                   onSyncCodeToWorkspace(activeFile.content, toWorkspaceProgrammingLanguage(project.compilerProfile.language), activeFile.name);
-                  onNotify(zh ? '已同步至 Code Studio' : 'Synced to Code Studio');
+                  onNotify(zh ? '已导出至 Code Studio' : 'Exported to Code Studio');
                 },
               },
             ])}
@@ -795,6 +818,7 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
             ])}
             {renderMenuDropdown('run', zh ? '运行' : 'Run', [
               { label: zh ? '编译并运行 (F9)' : 'Compile & Run', onClick: () => void handleCompileOrRun(false) },
+              { label: zh ? '带 ASan/UBSan 运行' : 'Run with ASan + UBSan', onClick: () => void handleCompileOrRun(false, true) },
               { label: zh ? '仅编译检查 (F8)' : 'Compile Only', onClick: () => void handleCompileOrRun(true) },
               { label: zh ? '运行全部测试样例' : 'Run All Samples', onClick: () => void executeTestCaseSubset(project.testCases) },
               { label: zh ? '进入 Debug Studio' : 'Open Debugger', onClick: () => onOpenDebuggerTab('debugger') },
@@ -846,6 +870,60 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
             <option value="custom">Custom</option>
           </select>
 
+          {project.compilerProfile.language !== 'python' &&
+            project.compilerProfile.language !== 'javascript' &&
+            project.compilerProfile.language !== 'typescript' && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const hasLocal = project.compilerProfile.defines.includes('LOCAL');
+                    onUpdateProject((p) => ({
+                      ...p,
+                      updatedAt: Date.now(),
+                      compilerProfile: {
+                        ...p.compilerProfile,
+                        defines: hasLocal
+                          ? p.compilerProfile.defines.filter((d) => d !== 'LOCAL')
+                          : ['LOCAL', ...p.compilerProfile.defines],
+                      },
+                    }));
+                  }}
+                  title={zh ? '切换 -DLOCAL 宏定义（支持 #ifdef LOCAL 调试输出）' : 'Toggle -DLOCAL macro'}
+                  className={`h-7 px-2 rounded border font-mono text-[11px] font-medium cursor-pointer transition-colors ${
+                    project.compilerProfile.defines.includes('LOCAL')
+                      ? 'border-blue-500/45 bg-blue-500/10 text-blue-600 dark:text-blue-300'
+                      : 'border-slate-300 dark:border-white/15 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10'
+                  }`}
+                >
+                  -DLOCAL
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateProject((p) => ({
+                      ...p,
+                      updatedAt: Date.now(),
+                      compilerProfile: {
+                        ...p.compilerProfile,
+                        preset: !p.compilerProfile.sanitizer ? 'sanitizer' : 'release',
+                        sanitizer: !p.compilerProfile.sanitizer,
+                        debugInfo: !p.compilerProfile.sanitizer || p.compilerProfile.debugInfo,
+                      },
+                    }))
+                  }
+                  title={zh ? '一键开关 ASan + UBSan 越界/未定义检测' : 'Toggle ASan + UBSan'}
+                  className={`h-7 px-2 rounded border font-mono text-[11px] font-medium cursor-pointer transition-colors ${
+                    project.compilerProfile.sanitizer
+                      ? 'border-rose-500/45 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                      : 'border-slate-300 dark:border-white/15 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10'
+                  }`}
+                >
+                  ASan
+                </button>
+              </div>
+            )}
+
           <select
             aria-label={zh ? '竞赛模式' : 'Contest Mode'}
             value={project.contestConfig.mode}
@@ -856,6 +934,35 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
             <option value="oi">OI / CSP / NOIP</option>
             <option value="acm">ACM / ICPC</option>
             <option value="gesp">GESP</option>
+          </select>
+
+          <select
+            aria-label={zh ? '载入竞赛起始模板' : 'Load competitive starter'}
+            value=""
+            onChange={(e) => {
+              const tpl = IDE_STARTER_TEMPLATES.find((t) => t.id === e.target.value);
+              if (!tpl || !activeFile) return;
+              onUpdateProject((prev) => ({
+                ...prev,
+                updatedAt: Date.now(),
+                stdinText: tpl.stdin,
+                compilerProfile: { ...prev.compilerProfile, language: tpl.language },
+                files: prev.files.map((f) =>
+                  f.id === activeFile.id
+                    ? { ...f, language: tpl.language, path: tpl.fileName, name: tpl.fileName, content: tpl.code }
+                    : f
+                ),
+              }));
+              onNotify(zh ? `已载入模板「${tpl.nameZh}」` : `Loaded ${tpl.nameEn}`);
+            }}
+            className="h-7 px-2 rounded border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#181D29] text-[11px] hidden lg:block"
+          >
+            <option value="">{zh ? '竞赛起始模板...' : 'Starters...'}</option>
+            {IDE_STARTER_TEMPLATES.map((tpl) => (
+              <option key={tpl.id} value={tpl.id}>
+                {zh ? tpl.nameZh : tpl.nameEn}
+              </option>
+            ))}
           </select>
 
           {project.contestConfig.mode === 'oi' && (
@@ -879,7 +986,7 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
                     },
                   }))
                 }
-                className="h-7 px-2 rounded border border-slate-300 dark:border-white/15 text-[11px] flex items-center gap-1 font-mono cursor-pointer"
+                className="h-7 px-2 rounded border border-slate-300 dark:border-white/15 text-[11px] flex items-center gap-1 font-mono tabular-nums cursor-pointer"
               >
                 <Timer className="w-3 h-3" />
                 <span>{countdownRemaining || `${project.contestConfig.countdownMinutes}m`}</span>
@@ -992,12 +1099,13 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
             onClick={() => {
               if (!activeFile) return;
               onSyncCodeToWorkspace(activeFile.content, toWorkspaceProgrammingLanguage(project.compilerProfile.language), activeFile.name);
-              onNotify(zh ? '已同步回 Code Studio' : 'Synced to Code Studio');
+              onNotify(zh ? '已导出至 Code Studio' : 'Exported to Code Studio');
             }}
+            title={zh ? '手动导出当前代码到 Code Studio' : 'Export to Code Studio'}
             className="h-7 px-2.5 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 text-[11px] flex items-center gap-1 cursor-pointer"
           >
             <ArrowUpRight className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">{zh ? '同步画布' : 'Sync'}</span>
+            <span className="hidden xl:inline">{zh ? '导出画布' : 'Export'}</span>
           </button>
 
           <div className="flex items-center border border-slate-300 dark:border-white/15 rounded overflow-hidden">
@@ -1568,6 +1676,7 @@ export const IdeStudio: React.FC<IdeStudioProps> = ({
                     onUpdateProject((p) => ({ ...p, stdinText, updatedAt: Date.now() }))
                   }
                   onRunWithStdin={() => void handleCompileOrRun(false)}
+                  onRunWithSanitizer={() => void handleCompileOrRun(false, true)}
                   onJumpToDiagnostic={(diag) => setJumpSignal({ line: diag.line, nonce: Date.now() })}
                   onOpenDebugStudioTab={(tab) => onOpenDebuggerTab(tab)}
                 />

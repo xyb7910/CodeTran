@@ -15,14 +15,6 @@ export interface TransitRecord {
   expiresAt: number;
 }
 
-export interface CloudWorkspaceRecord {
-  id: string;
-  ownerHash: string;
-  title: string;
-  updatedAt: number;
-  workspace: unknown;
-}
-
 export interface TransitStore {
   readonly backend: 'file' | 'redis';
   ready(): Promise<void>;
@@ -32,9 +24,6 @@ export interface TransitStore {
   revoke(code: string, createdAt: number): Promise<boolean>;
   take(key: string, windowMs: number): Promise<number>;
   reset(key: string): Promise<void>;
-  listWorkspaces(owner: string): Promise<CloudWorkspaceRecord[]>;
-  putWorkspace(record: CloudWorkspaceRecord): Promise<void>;
-  deleteWorkspace(owner: string, id: string): Promise<boolean>;
 }
 
 export class StorageNotConfiguredError extends Error {}
@@ -48,7 +37,6 @@ function fileStore(): TransitStore {
   const file = path.join(directory, 'transit-store.json');
   type State = {
     transits: Record<string, TransitRecord>;
-    cloudWorkspaces: Record<string, CloudWorkspaceRecord>;
   };
 
   function load(): State {
@@ -56,12 +44,10 @@ function fileStore(): TransitStore {
       const data = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<State>;
       return {
         transits: data.transits && typeof data.transits === 'object' ? data.transits : {},
-        cloudWorkspaces:
-          data.cloudWorkspaces && typeof data.cloudWorkspaces === 'object' ? data.cloudWorkspaces : {},
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      return { transits: {}, cloudWorkspaces: {} };
+      return { transits: {} };
     }
   }
 
@@ -133,22 +119,6 @@ function fileStore(): TransitStore {
     },
     async reset(key) {
       counters.delete(key);
-    },
-    async listWorkspaces(owner) {
-      return Object.values(load().cloudWorkspaces).filter((item) => item.ownerHash === owner);
-    },
-    async putWorkspace(record) {
-      const state = load();
-      state.cloudWorkspaces[`${record.ownerHash}:${record.id}`] = record;
-      save(state);
-    },
-    async deleteWorkspace(owner, id) {
-      const state = load();
-      const key = `${owner}:${id}`;
-      if (!state.cloudWorkspaces[key]) return false;
-      delete state.cloudWorkspaces[key];
-      save(state);
-      return true;
     },
   };
 }
@@ -245,7 +215,6 @@ function redisStore(url: string | undefined, token: string | undefined): Transit
   const recordKey = (code: string) => `${prefix}:{${code}}:record`;
   const viewsKey = (code: string) => `${prefix}:{${code}}:views`;
   const limitKey = (key: string) => `${prefix}:limit:${key}`;
-  const workspaceKey = (owner: string) => `${prefix}:workspaces:${owner}`;
 
   return {
     backend: 'redis',
@@ -301,16 +270,6 @@ function redisStore(url: string | undefined, token: string | undefined): Transit
     },
     async reset(key) {
       await command('DEL', limitKey(key));
-    },
-    async listWorkspaces(owner) {
-      const values = await command<string[]>('HVALS', workspaceKey(owner));
-      return values.map((value) => JSON.parse(value) as CloudWorkspaceRecord);
-    },
-    async putWorkspace(record) {
-      await command('HSET', workspaceKey(record.ownerHash), record.id, JSON.stringify(record));
-    },
-    async deleteWorkspace(owner, id) {
-      return (await command('HDEL', workspaceKey(owner), id)) === 1;
     },
   };
 }

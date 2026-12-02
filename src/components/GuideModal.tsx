@@ -13,6 +13,7 @@ import { StudioMode } from '../types/algorithmStudio';
 interface GuideModalProps {
   locale: Locale;
   activeMode: StudioMode;
+  showExtendedStudios?: boolean;
   hasAiKey?: boolean;
   onSwitchMode: (mode: StudioMode) => void;
   onOpenTransit: () => void;
@@ -66,6 +67,7 @@ export function markTourDismissed(): void {
 export const GuideModal: React.FC<GuideModalProps> = ({
   locale,
   activeMode,
+  showExtendedStudios = false,
   hasAiKey = false,
   onSwitchMode,
   onOpenTransit,
@@ -75,22 +77,24 @@ export const GuideModal: React.FC<GuideModalProps> = ({
   const zh = locale === 'zh-CN';
 
   const steps = useMemo<TourStep[]>(() => {
-    const base: TourStep[] = [
-      {
-        id: 'switcher',
-        chapter: 'code',
-        chapterZh: '工作区导航',
-        chapterEn: 'Navigation',
-        selector: '[data-tour="studio-switcher"]',
-        titleZh: '卡片翻转切换 4 大工作室',
-        titleEn: 'Flip-Card Studio Switcher',
-        bodyZh:
-          '界面平时只展示当前激活的工作区。点击顶部中央的卡片切换器即可 3D 翻转切换至 Code Studio（代码卡片排版）、Algorithm Studio（算法画布推演）、IDE Studio（在线编码评测）与 Debug Studio（断点单步调试）。',
-        bodyEn:
-          'Only the active studio is displayed at a time. Click the center card switcher to flip between Code Studio, Algorithm Studio, IDE Studio (online execution & sample judge), and Debug Studio (breakpoints & variable stepping).',
-        actionHintZh: '提示：各工作室的源码与输入状态支持一键同步互通。',
-        actionHintEn: 'Source code and stdin sync cleanly across studios.',
-      },
+    const codeSteps: TourStep[] = [
+      ...(showExtendedStudios
+        ? [
+            {
+              id: 'switcher',
+              chapter: 'code' as const,
+              chapterZh: '工作区导航',
+              chapterEn: 'Navigation',
+              selector: '[data-tour="studio-switcher"]',
+              titleZh: '扩展工作台切换',
+              titleEn: 'Extended Studio Switcher',
+              bodyZh:
+                '当前已开启扩展工作台视图，可通过顶部切换器在 Code Studio、Algorithm Studio、IDE Studio 与 Debug Studio 之间切换。',
+              bodyEn:
+                'Extended studios are enabled. Use the top switcher to move between Code Studio, Algorithm Studio, IDE Studio, and Debug Studio.',
+            },
+          ]
+        : []),
       {
         id: 'carbon-style',
         chapter: 'code',
@@ -147,94 +151,102 @@ export const GuideModal: React.FC<GuideModalProps> = ({
         bodyEn:
           'Apply layout presets, browse the algorithm repository (Ctrl/Cmd+K), or save snapshots and JSON backups.',
       },
-      {
-        id: 'algo-templates',
-        chapter: 'algorithm',
-        chapterZh: 'Algorithm Studio',
-        chapterEn: 'Algorithm Studio',
-        targetMode: 'algorithm',
-        selector: '[data-tour="algo-templates-panel"]',
-        titleZh: '算法模板引擎与专业组件库',
-        titleEn: 'Algorithm Templates & Component Library',
-        bodyZh:
-          '已自动为您切换至 Algorithm Studio！左侧包含 10 大类算法数据结构组件与 20 个 CSP-J/S/NOIP/ACM 模板。修改输入数据后点击生成，步骤轨迹将按真实逻辑重算。',
-        bodyEn:
-          'Browse 10 component families and 20 real-execution CSP/NOIP/ACM templates on the left panel.',
-      },
-      {
-        id: 'algo-dock',
-        chapter: 'algorithm',
-        chapterZh: 'Algorithm Studio',
-        chapterEn: 'Algorithm Studio',
-        targetMode: 'algorithm',
-        selector: '[data-tour="algo-tool-dock"]',
-        titleZh: '专业画布工具栏 (V/H/R/O/A/L/T/P/M)',
-        titleEn: 'Canvas Tool Dock',
-        bodyZh:
-          '使用左侧工具条或单键切换：选择(V)、抓手平移(H)、矩形/椭圆(R/O)、箭头与智能连线(A/L)、文本(T)、画笔与荧光重点(P/M)。按住 Space 可随时拖拽平移画布。',
-        bodyEn:
-          'Switch tools via single keys (V/H/R/O/A/L/T/P/M) to draw shapes, smart connectors, text, and ink highlights.',
-      },
-      {
-        id: 'algo-canvas',
-        chapter: 'algorithm',
-        chapterZh: 'Algorithm Studio',
-        chapterEn: 'Algorithm Studio',
-        targetMode: 'algorithm',
-        selector: '[data-tour="algo-canvas-stage"]',
-        titleZh: '自由编辑、双击内部与光标缩放',
-        titleEn: 'Freeform Canvas & Inner Editing',
-        bodyZh:
-          '支持框选、8 方向缩放、旋转、右键上下文菜单与智能连线；双击数组、矩阵、DP 表单元格或图节点可直接修改语义值，Ctrl/Cmd+滚轮以鼠标光标为中心无漂移缩放。',
-        bodyEn:
-          'Box-select, resize, rotate, right-click for actions, double-click cells/nodes for inner editing, and zoom around cursor.',
-      },
-      {
-        id: 'algo-timeline',
-        chapter: 'algorithm',
-        chapterZh: 'Algorithm Studio',
-        chapterEn: 'Algorithm Studio',
-        targetMode: 'algorithm',
-        selector: '[data-tour="algo-timeline-bar"]',
-        titleZh: '时间轴推演与全屏课堂演示',
-        titleEn: 'Execution Timeline & Presentation',
-        bodyZh:
-          '拖动底部时间轴或播放步骤，画布元素状态与右侧代码高亮行会精确同步回放；也可通过顶部的「规则设计器」与「DSL」编写自定义算法规则。',
-        bodyEn:
-          'Scrub or play step snapshots synced with linked code lines, or author custom rules with Builder and DSL.',
-      },
-      ...(hasAiKey
-        ? [
-            {
-              id: 'algo-ai',
-              chapter: 'algorithm' as const,
-              chapterZh: 'Algorithm Studio',
-              chapterEn: 'Algorithm Studio',
-              targetMode: 'algorithm' as const,
-              selector: '[data-tour="studio-ai-btn"]',
-              titleZh: 'AI 辅助创作抽屉',
-              titleEn: 'AI Copilot Drawer',
-              bodyZh:
-                '检测到您已配置前端模型 API Key。点击「AI 创作」可使用自然语言、C++ 源码或题解生成可审核设计方案与局部修改补丁。',
-              bodyEn:
-                'Your frontend API key is active. Open AI Studio to draft plans and patch scenes from natural language or C++.',
-            },
-          ]
-        : []),
+    ];
+
+    const algoSteps: TourStep[] = showExtendedStudios
+      ? [
+          {
+            id: 'algo-templates',
+            chapter: 'algorithm',
+            chapterZh: 'Algorithm Studio',
+            chapterEn: 'Algorithm Studio',
+            targetMode: 'algorithm',
+            selector: '[data-tour="algo-templates-panel"]',
+            titleZh: '算法模板引擎与专业组件库',
+            titleEn: 'Algorithm Templates & Component Library',
+            bodyZh:
+              '左侧包含 10 大类算法数据结构组件与 20 个 CSP-J/S/NOIP/ACM 模板。修改输入数据后点击生成，步骤轨迹将按真实逻辑重算。',
+            bodyEn:
+              'Browse 10 component families and 20 real-execution CSP/NOIP/ACM templates on the left panel.',
+          },
+          {
+            id: 'algo-dock',
+            chapter: 'algorithm',
+            chapterZh: 'Algorithm Studio',
+            chapterEn: 'Algorithm Studio',
+            targetMode: 'algorithm',
+            selector: '[data-tour="algo-tool-dock"]',
+            titleZh: '专业画布工具栏 (V/H/R/O/A/L/T/P/M)',
+            titleEn: 'Canvas Tool Dock',
+            bodyZh:
+              '使用左侧工具条或单键切换：选择(V)、抓手平移(H)、矩形/椭圆(R/O)、箭头与智能连线(A/L)、文本(T)、画笔与荧光重点(P/M)。按住 Space 可随时拖拽平移画布。',
+            bodyEn:
+              'Switch tools via single keys (V/H/R/O/A/L/T/P/M) to draw shapes, smart connectors, text, and ink highlights.',
+          },
+          {
+            id: 'algo-canvas',
+            chapter: 'algorithm',
+            chapterZh: 'Algorithm Studio',
+            chapterEn: 'Algorithm Studio',
+            targetMode: 'algorithm',
+            selector: '[data-tour="algo-canvas-stage"]',
+            titleZh: '自由编辑、双击内部与光标缩放',
+            titleEn: 'Freeform Canvas & Inner Editing',
+            bodyZh:
+              '支持框选、8 方向缩放、旋转、右键上下文菜单与智能连线；双击数组、矩阵、DP 表单元格或图节点可直接修改语义值，Ctrl/Cmd+滚轮以鼠标光标为中心无漂移缩放。',
+            bodyEn:
+              'Box-select, resize, rotate, right-click for actions, double-click cells/nodes for inner editing, and zoom around cursor.',
+          },
+          {
+            id: 'algo-timeline',
+            chapter: 'algorithm',
+            chapterZh: 'Algorithm Studio',
+            chapterEn: 'Algorithm Studio',
+            targetMode: 'algorithm',
+            selector: '[data-tour="algo-timeline-bar"]',
+            titleZh: '时间轴推演与全屏课堂演示',
+            titleEn: 'Execution Timeline & Presentation',
+            bodyZh:
+              '拖动底部时间轴或播放步骤，画布元素状态与右侧代码高亮行会精确同步回放；也可通过顶部的「规则设计器」与「DSL」编写自定义算法规则。',
+            bodyEn:
+              'Scrub or play step snapshots synced with linked code lines, or author custom rules with Builder and DSL.',
+          },
+          ...(hasAiKey
+            ? [
+                {
+                  id: 'algo-ai',
+                  chapter: 'algorithm' as const,
+                  chapterZh: 'Algorithm Studio',
+                  chapterEn: 'Algorithm Studio',
+                  targetMode: 'algorithm' as const,
+                  selector: '[data-tour="studio-ai-btn"]',
+                  titleZh: 'AI 辅助创作抽屉',
+                  titleEn: 'AI Copilot Drawer',
+                  bodyZh:
+                    '检测到您已配置前端模型 API Key。点击「AI 创作」可使用自然语言、C++ 源码或题解生成可审核设计方案与局部修改补丁。',
+                  bodyEn:
+                    'Your frontend API key is active. Open AI Studio to draft plans and patch scenes from natural language or C++.',
+                },
+              ]
+            : []),
+        ]
+      : [];
+
+    const globalSteps: TourStep[] = [
       {
         id: 'transit',
         chapter: 'global',
         chapterZh: '中转与导出',
         chapterEn: 'Transit & Export',
         selector: '[data-tour="header-transit-btn"]',
-        titleZh: '6 位数字提取码跨端中转',
-        titleEn: '6-Digit CodeTransit Sharing',
+        titleZh: '离线直传分享与本地存档',
+        titleEn: 'Direct Sharing & Local Vault',
         bodyZh:
-          '无论在 Code Studio 还是 Algorithm Studio，点击「中转」均可生成 6 位数字提取码与二维码，支持密码保护与阅后即焚，在另一台电脑直接输入提取码即可完整恢复。',
+          '点击「中转」可将作品编码为免存储直传链接与二维码，支持 AES-256 密码保护；同时内置浏览器本地存档库与全量 JSON 备份恢复。',
         bodyEn:
-          'Generate a 6-digit pickup code or QR code for either Code Studio workspaces or Algorithm Studio scenes.',
-        actionHintZh: '点击下方按钮可立即体验提取码中转窗口。',
-        actionHintEn: 'Open CodeTransit Hub directly from here.',
+          'Generate self-contained direct share links and QR codes (with optional AES-256 encryption), or manage named local archives and JSON backups.',
+        actionHintZh: '点击下方按钮可立即打开本地存档与直传窗口。',
+        actionHintEn: 'Open Transit & Local Vault directly from here.',
         actionType: 'open-transit',
       },
       {
@@ -243,16 +255,16 @@ export const GuideModal: React.FC<GuideModalProps> = ({
         chapterZh: '中转与导出',
         chapterEn: 'Transit & Export',
         selector: '[data-tour="header-export-btn"]',
-        titleZh: '高清图片、GIF 动图与课件导出',
-        titleEn: 'High-Res & Animated Export',
+        titleZh: '高清图片与讲义导出',
+        titleEn: 'High-Res Export',
         bodyZh:
-          '点击右上角「导出图片」：在 Code Studio 支持 1x–4x PNG/SVG/A4 分页讲义；在 Algorithm Studio 支持 GIF 动图、交互式 HTML 与矢量图导出。祝创作顺利！',
+          '点击右上角「导出图片」：在 Code Studio 支持 1x–4x PNG/SVG/JPEG、自定义文件名、一键复制到剪贴板与 A4 分页讲义导出。祝创作顺利！',
         bodyEn:
-          'Export 1x–4x PNG/SVG/A4 sheets in Code Studio, or GIF animations and interactive HTML lessons in Algorithm Studio.',
+          'Export 1x–4x PNG/SVG/JPEG, custom filenames, clipboard image copy, and A4 paginated sheets.',
       },
     ];
-    return base;
-  }, [hasAiKey]);
+    return [...codeSteps, ...algoSteps, ...globalSteps];
+  }, [hasAiKey, showExtendedStudios]);
 
   const initialStepIndex = useMemo(() => {
     if (activeMode === 'algorithm') {
@@ -566,37 +578,39 @@ export const GuideModal: React.FC<GuideModalProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center gap-1.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => {
-                  const idx = steps.findIndex((s) => s.chapter === 'code');
-                  if (idx >= 0) setStepIndex(idx);
-                }}
-                className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                  currentStep.chapter === 'code'
-                    ? 'text-blue-600 dark:text-blue-400 font-semibold'
-                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                Code
-              </button>
-              <span className="text-slate-300 dark:text-white/15">/</span>
-              <button
-                type="button"
-                onClick={() => {
-                  const idx = steps.findIndex((s) => s.chapter === 'algorithm');
-                  if (idx >= 0) setStepIndex(idx);
-                }}
-                className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                  currentStep.chapter === 'algorithm'
-                    ? 'text-blue-600 dark:text-blue-400 font-semibold'
-                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                Algorithm
-              </button>
-            </div>
+            {showExtendedStudios && (
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idx = steps.findIndex((s) => s.chapter === 'code');
+                    if (idx >= 0) setStepIndex(idx);
+                  }}
+                  className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                    currentStep.chapter === 'code'
+                      ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  Code
+                </button>
+                <span className="text-slate-300 dark:text-white/15">/</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idx = steps.findIndex((s) => s.chapter === 'algorithm');
+                    if (idx >= 0) setStepIndex(idx);
+                  }}
+                  className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                    currentStep.chapter === 'algorithm'
+                      ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  Algorithm
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Prev / Next Buttons */}

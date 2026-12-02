@@ -134,6 +134,7 @@ export const codeTransitExecutionProvider: ExecutionProvider = {
             stderr: string;
             exitCode: number | null;
             durationMs: number;
+            memoryKb?: number;
             sanitizerFindings: SanitizerFinding[];
           }>;
         };
@@ -166,6 +167,7 @@ export const codeTransitExecutionProvider: ExecutionProvider = {
           compileStderr: data.compile.stderr,
           compileCommand: data.compile.commandPreview,
           durationMs: first ? first.durationMs : data.compile.durationMs,
+          memoryKb: first?.memoryKb ?? 0,
           exitCode: first ? first.exitCode : 0,
           diagnostics: data.compile.diagnostics,
           sanitizerFindings: first?.sanitizerFindings || [],

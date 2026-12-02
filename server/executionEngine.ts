@@ -353,9 +353,25 @@ interface SpawnOutcome {
   exitCode: number | null;
   signal: string | null;
   durationMs: number;
+  memoryKb: number;
   timedOut: boolean;
+  memoryExceeded: boolean;
   outputExceeded: boolean;
   cancelled: boolean;
+}
+
+function readLinuxProcessMemoryKb(pid: number | undefined): number {
+  if (!pid || process.platform !== 'linux') return 0;
+  try {
+    const statusText = fs.readFileSync(`/proc/${pid}/status`, 'utf-8');
+    const hwm = /VmHWM:\s*(\d+)\s*kB/i.exec(statusText);
+    if (hwm) return Number(hwm[1]) || 0;
+    const rss = /VmRSS:\s*(\d+)\s*kB/i.exec(statusText);
+    if (rss) return Number(rss[1]) || 0;
+  } catch {
+    // Process already exited
+  }
+  return 0;
 }
 
 function runSpawnedProcess(
@@ -365,6 +381,7 @@ function runSpawnedProcess(
     cwd: string;
     stdin?: string;
     timeoutMs: number;
+    memoryLimitKb?: number;
     outputLimitBytes: number;
     jobId?: string;
   }
@@ -379,7 +396,9 @@ function runSpawnedProcess(
         exitCode: null,
         signal: 'SIGKILL',
         durationMs: 0,
+        memoryKb: 0,
         timedOut: false,
+        memoryExceeded: false,
         outputExceeded: false,
         cancelled: true,
       });
@@ -405,8 +424,26 @@ function runSpawnedProcess(
     const outChunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
     let timedOut = false;
+    let memoryExceeded = false;
     let outputExceeded = false;
     let settled = false;
+    let peakMemoryKb = readLinuxProcessMemoryKb(child.pid);
+
+    const memSampler =
+      process.platform === 'linux'
+        ? setInterval(() => {
+            const mem = readLinuxProcessMemoryKb(child.pid);
+            if (mem > peakMemoryKb) peakMemoryKb = mem;
+            if (options.memoryLimitKb && options.memoryLimitKb > 0 && mem > options.memoryLimitKb) {
+              memoryExceeded = true;
+              try {
+                child.kill('SIGKILL');
+              } catch {
+                // ignore
+              }
+            }
+          }, 15)
+        : null;
 
     const timer = setTimeout(() => {
       timedOut = true;
@@ -416,6 +453,11 @@ function runSpawnedProcess(
         // ignore
       }
     }, options.timeoutMs);
+
+    const cleanupTimers = () => {
+      clearTimeout(timer);
+      if (memSampler) clearInterval(memSampler);
+    };
 
     child.stdout?.on('data', (chunk: Buffer) => {
       if (outputExceeded) return;
@@ -442,7 +484,7 @@ function runSpawnedProcess(
     child.on('error', (err) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      cleanupTimers();
       if (jobEntry) jobEntry.procs.delete(child);
       resolve({
         stdout: Buffer.concat(outChunks).toString('utf-8'),
@@ -450,7 +492,9 @@ function runSpawnedProcess(
         exitCode: 1,
         signal: null,
         durationMs: Math.max(0, Math.round(performance.now() - t0)),
+        memoryKb: peakMemoryKb,
         timedOut: false,
+        memoryExceeded: false,
         outputExceeded: false,
         cancelled: Boolean(jobEntry?.cancelled),
       });
@@ -459,7 +503,9 @@ function runSpawnedProcess(
     child.on('close', (code, signal) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      const finalMem = readLinuxProcessMemoryKb(child.pid);
+      if (finalMem > peakMemoryKb) peakMemoryKb = finalMem;
+      cleanupTimers();
       if (jobEntry) jobEntry.procs.delete(child);
       resolve({
         stdout: Buffer.concat(outChunks).toString('utf-8'),
@@ -467,7 +513,9 @@ function runSpawnedProcess(
         exitCode: code,
         signal: signal || null,
         durationMs: Math.max(0, Math.round(performance.now() - t0)),
+        memoryKb: peakMemoryKb,
         timedOut,
+        memoryExceeded,
         outputExceeded,
         cancelled: Boolean(jobEntry?.cancelled),
       });
@@ -645,6 +693,11 @@ export async function executeNativeRun(params: {
         ? params.profile.ioFilePrefix
         : null;
 
+    const memoryLimitKb =
+      params.profile.memoryLimitMb && !params.profile.sanitizer
+        ? Math.min(Math.max(Number(params.profile.memoryLimitMb) || 256, 32), 2048) * 1024
+        : undefined;
+
     const results: ExecRunCaseResult[] = [];
     for (const c of params.cases.slice(0, 25)) {
       if (ioPrefix) {
@@ -657,6 +710,7 @@ export async function executeNativeRun(params: {
         cwd: jobDir,
         stdin: c.input || '',
         timeoutMs: timeLimitMs,
+        memoryLimitKb,
         outputLimitBytes,
         jobId,
       });
@@ -675,6 +729,8 @@ export async function executeNativeRun(params: {
       let status: ExecVerdictStatus = 'AC';
       if (outcome.cancelled) {
         status = 'Cancelled';
+      } else if (outcome.memoryExceeded) {
+        status = 'MLE';
       } else if (outcome.outputExceeded) {
         status = 'OLE';
       } else if (outcome.timedOut) {
@@ -699,7 +755,7 @@ export async function executeNativeRun(params: {
         exitCode: outcome.exitCode,
         signal: outcome.signal,
         durationMs: outcome.durationMs,
-        memoryKb: 0,
+        memoryKb: outcome.memoryKb,
         sanitizerFindings,
       });
     }

@@ -11,7 +11,6 @@ import {
 import {
   createTransitStore,
   StorageNotConfiguredError,
-  type CloudWorkspaceRecord,
   type TransitRecord,
 } from './transitStore.ts';
 import {
@@ -42,10 +41,6 @@ function verifyPassword(password: string, stored: string): boolean {
   const original = Buffer.from(originalHex, 'hex');
   if (derived.length !== original.length) return false;
   return crypto.timingSafeEqual(derived, original);
-}
-
-function hashSyncKey(key: string): string {
-  return crypto.createHash('sha256').update(key).digest('hex');
 }
 
 function hashManageToken(token: string): string {
@@ -621,74 +616,6 @@ export function createApiApp({ hosted = false } = {}) {
 
       await store.reset(`password:${lockKey}`);
       await deliver(record, res);
-    })
-  );
-
-  // Private Cloud Workspace Sync (isolated by x-sync-key)
-  app.get(
-    '/api/cloud/workspaces',
-    storageRoute(async (req, res) => {
-      const syncKey = String(req.headers['x-sync-key'] || '').trim();
-      if (syncKey.length < 8) {
-        res.status(401).json({ error: 'SYNC_KEY_REQUIRED', message: '请提供至少 8 位的同步密钥' });
-        return;
-      }
-      const ownerHash = hashSyncKey(syncKey);
-      const items = (await store.listWorkspaces(ownerHash))
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map(({ id, title, updatedAt, workspace }) => ({ id, title, updatedAt, workspace }));
-      res.json({ items });
-    })
-  );
-
-  app.post(
-    '/api/cloud/workspaces',
-    storageRoute(async (req, res) => {
-      const syncKey = String(req.headers['x-sync-key'] || '').trim();
-      if (syncKey.length < 8) {
-        res.status(401).json({ error: 'SYNC_KEY_REQUIRED', message: '请提供至少 8 位的同步密钥' });
-        return;
-      }
-      const body = req.body as { id?: unknown; title?: unknown; workspace?: unknown } | undefined;
-      if (!body || typeof body.id !== 'string' || !body.workspace) {
-        res.status(400).json({ error: 'INVALID_WORKSPACE', message: '工作区数据无效' });
-        return;
-      }
-
-      const size = Buffer.byteLength(JSON.stringify(body.workspace), 'utf-8');
-      if (size > MAX_PAYLOAD_BYTES) {
-        res.status(413).json({ error: 'PAYLOAD_TOO_LARGE', message: '工作区体积超过 2MB 限制' });
-        return;
-      }
-
-      const ownerHash = hashSyncKey(syncKey);
-      const record: CloudWorkspaceRecord = {
-        id: body.id,
-        ownerHash,
-        title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : 'Untitled Workspace',
-        updatedAt: Date.now(),
-        workspace: body.workspace,
-      };
-
-      await store.putWorkspace(record);
-      res.json({ ok: true, id: record.id, updatedAt: record.updatedAt });
-    })
-  );
-
-  app.delete(
-    '/api/cloud/workspaces/:id',
-    storageRoute(async (req, res) => {
-      const syncKey = String(req.headers['x-sync-key'] || '').trim();
-      if (syncKey.length < 8) {
-        res.status(401).json({ error: 'SYNC_KEY_REQUIRED', message: '请提供至少 8 位的同步密钥' });
-        return;
-      }
-      const ownerHash = hashSyncKey(syncKey);
-      if (!(await store.deleteWorkspace(ownerHash, req.params.id))) {
-        res.status(404).json({ error: 'NOT_FOUND', message: '云端工作区不存在' });
-        return;
-      }
-      res.json({ ok: true });
     })
   );
 

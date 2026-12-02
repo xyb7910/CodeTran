@@ -1,14 +1,22 @@
 import React from 'react';
 import { Locale } from '../types/workspace';
+import { StudioMode } from '../types/algorithmStudio';
 
 export type LegalTab = 'terms' | 'license';
 
 interface SiteFooterProps {
   locale: Locale;
+  studioMode?: StudioMode;
+  onOpenStudio?: (mode: StudioMode) => void;
   onOpenLegal: (tab: LegalTab) => void;
 }
 
-export const SiteFooter: React.FC<SiteFooterProps> = ({ locale, onOpenLegal }) => {
+export const SiteFooter: React.FC<SiteFooterProps> = ({
+  locale,
+  studioMode = 'code',
+  onOpenStudio,
+  onOpenLegal,
+}) => {
   const zh = locale === 'zh-CN';
 
   return (
@@ -29,9 +37,47 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({ locale, onOpenLegal }) =
         </div>
 
         <nav
-          aria-label={zh ? '版权与协议' : 'Legal and licensing'}
-          className="flex items-center gap-5 shrink-0"
+          aria-label={zh ? '扩展工作台与协议' : 'Studios and legal'}
+          className="flex flex-wrap items-center gap-x-4 gap-y-1 shrink-0"
         >
+          {onOpenStudio && (
+            <div className="flex items-center gap-2.5 text-slate-500 dark:text-slate-400">
+              <span>{zh ? '扩展工作台:' : 'Labs:'}</span>
+              <button
+                type="button"
+                onClick={() => onOpenStudio('algorithm')}
+                className={`hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  studioMode === 'algorithm' ? 'text-indigo-500 font-semibold' : ''
+                }`}
+              >
+                Algorithm Studio
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => onOpenStudio('ide')}
+                className={`hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  studioMode === 'ide' ? 'text-emerald-500 font-semibold' : ''
+                }`}
+              >
+                IDE Studio
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => onOpenStudio('debug')}
+                className={`hover:text-slate-900 dark:hover:text-slate-100 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  studioMode === 'debug' ? 'text-amber-500 font-semibold' : ''
+                }`}
+              >
+                Debug Studio
+              </button>
+              <span aria-hidden="true" className="text-slate-300 dark:text-white/15">
+                |
+              </span>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => onOpenLegal('terms')}

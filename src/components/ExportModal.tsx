@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Download, Copy, Check, Loader2 } from 'lucide-react';
 import { BlockType, Locale, TemplatePresetId, WorkspaceDocument } from '../types/workspace';
 import { getTranslations } from '../constants/i18n';
@@ -8,6 +8,7 @@ import {
   ExportFormat,
   exportNodeToImage,
   PaginationMode,
+  prewarmExportFontCache,
   sanitizeExportFileName,
 } from '../utils/exportImage';
 import { CodeEditorBlock } from './CodeEditorBlock';
@@ -75,6 +76,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
+
+  useEffect(() => {
+    prewarmExportFontCache(previewRef.current);
+  }, [selectedBlockIds, workspace.templatePreset, workspace.canvasStyle.fontFamily]);
 
   const handleDownload = async () => {
     if (!previewRef.current) return;

@@ -158,7 +158,7 @@ export const IdeTestCasesPanel: React.FC<IdeTestCasesPanelProps> = ({
             onClick={onSyncOutputsToCodeStudio}
             className="h-7 px-2 rounded border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
           >
-            {zh ? '回填 Code Studio' : 'Sync'}
+            {zh ? '导出至 Code Studio' : 'Export to Canvas'}
           </button>
           <button
             type="button"
@@ -345,6 +345,11 @@ export const IdeTestCasesPanel: React.FC<IdeTestCasesPanelProps> = ({
                   <span>Actual Output</span>
                   <span className={`font-mono font-bold tabular-nums ${statusBadgeClass(activeCase.status)}`}>
                     {activeCase.status} · {activeCase.durationMs} ms
+                    {activeCase.memoryKb > 0
+                      ? activeCase.memoryKb >= 1024
+                        ? ` · ${(activeCase.memoryKb / 1024).toFixed(1)} MB`
+                        : ` · ${activeCase.memoryKb} KB`
+                      : ''}
                     {activeCase.stale ? (zh ? ' (已过期)' : ' (stale)') : ''}
                   </span>
                 </div>

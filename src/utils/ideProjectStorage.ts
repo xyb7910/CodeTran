@@ -212,7 +212,7 @@ export function createDefaultIdeProject(workspace?: WorkspaceDocument): IdeProje
       warnings: true,
       sanitizer: false,
       debugInfo: false,
-      defines: [],
+      defines: ['LOCAL'],
       timeLimitMs: 1000,
       memoryLimitMb: 256,
       outputLimitKb: 256,

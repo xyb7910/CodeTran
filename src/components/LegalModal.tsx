@@ -125,12 +125,12 @@ export const LegalModal: React.FC<LegalModalProps> = ({ locale, initialTab, onCl
 
               <section className="space-y-1.5">
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  {zh ? '2. 本地数据、代码中转与同步规范' : '2. Local Data, Transit & Cloud Sync'}
+                  {zh ? '2. 本地数据持久化与直传规范' : '2. Local Data Storage & Direct Transit'}
                 </h3>
                 <p>
                   {zh
-                    ? '工作区草稿、模板收藏与快照默认仅保存在您的浏览器本地。使用 6 位提取码中转或私有云端同步时，内容按设定的有效期、访问次数或同步密钥进行隔离处理。请勿通过公共或临时中转通道上传涉密凭证、个人隐私或违反法律法规的内容。'
-                    : 'Drafts, favorites, and snapshots stay in your browser by default. Six-digit transit shares and private cloud sync records are scoped by expiration, view limits, and sync keys. Do not transmit sensitive secrets, private credentials, or unlawful material.'}
+                    ? '工作区草稿、本地存档、模板收藏、历史快照与 IDE 工程默认全部保存在您的浏览器本地存储（IndexedDB 与 localStorage）中，不会上传至第三方云端数据库。使用直传链接分享时，内容在本地压缩编码并支持可选 AES-256 密码加密；请勿通过分享链接传播涉密凭证、个人隐私或违反法律法规的内容。'
+                    : 'Drafts, saved workspaces, favorites, snapshots, and IDE projects stay locally in your browser (IndexedDB & localStorage) with no cloud database upload. Direct transit links encode payloads client-side with optional AES-256 encryption. Do not share sensitive secrets, private credentials, or unlawful material.'}
                 </p>
               </section>
 

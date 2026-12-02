@@ -4,14 +4,17 @@ import {
   AlertCircle,
   AlertTriangle,
   Bug,
+  Check,
   ChevronDown,
-  ChevronUp,
+  Copy,
   FlaskConical,
   Maximize2,
   Minimize2,
   Play,
+  ShieldAlert,
   Terminal,
   TerminalSquare,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -35,8 +38,15 @@ interface IdeBottomConsoleProps {
   onClosePanel: () => void;
   onUpdateStdin: (stdin: string) => void;
   onRunWithStdin: () => void;
+  onRunWithSanitizer?: () => void;
   onJumpToDiagnostic: (diag: IdeDiagnostic) => void;
   onOpenDebugStudioTab: (tab: 'stress' | 'benchmark' | 'debugger') => void;
+}
+
+function formatMemoryUsage(memoryKb?: number): string | null {
+  if (!memoryKb || memoryKb <= 0) return null;
+  if (memoryKb >= 1024) return `${(memoryKb / 1024).toFixed(1)} MB`;
+  return `${memoryKb} KB`;
 }
 
 export const IdeBottomConsole: React.FC<IdeBottomConsoleProps> = ({
@@ -52,6 +62,7 @@ export const IdeBottomConsole: React.FC<IdeBottomConsoleProps> = ({
   onClosePanel,
   onUpdateStdin,
   onRunWithStdin,
+  onRunWithSanitizer,
   onJumpToDiagnostic,
   onOpenDebugStudioTab,
 }) => {
@@ -61,6 +72,7 @@ export const IdeBottomConsole: React.FC<IdeBottomConsoleProps> = ({
   ]);
   const [debugExpr, setDebugExpr] = useState('');
   const [debugConsoleLog, setDebugConsoleLog] = useState<Array<{ expr: string; output: string; isErr: boolean }>>([]);
+  const [copiedStdout, setCopiedStdout] = useState(false);
 
   const tabs: Array<{ id: IdeBottomTab; label: string; icon: React.ReactNode; count?: number }> = [
     { id: 'output', label: 'Output', icon: <TerminalSquare className="w-3.5 h-3.5" /> },
@@ -186,46 +198,111 @@ export const IdeBottomConsole: React.FC<IdeBottomConsoleProps> = ({
         {activeTab === 'output' && (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 h-full min-h-[120px]">
             <div className="md:col-span-4 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between text-[11px] text-slate-500">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
                 <span>{zh ? '标准输入 (Stdin)' : 'Standard Input'}</span>
-                <button
-                  type="button"
-                  onClick={onRunWithStdin}
-                  className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
-                >
-                  <Play className="w-3 h-3" />
-                  <span>{zh ? '运行' : 'Run'}</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {project.testCases.slice(0, 4).map((tc, idx) => (
+                    <button
+                      key={tc.id}
+                      type="button"
+                      onClick={() => onUpdateStdin(tc.input)}
+                      title={tc.name}
+                      className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/10 font-mono text-[10px] cursor-pointer"
+                    >
+                      #{idx + 1}
+                    </button>
+                  ))}
+                  {project.stdinText.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateStdin('')}
+                      title={zh ? '清空输入' : 'Clear stdin'}
+                      className="p-0.5 text-slate-400 hover:text-rose-500 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onRunWithStdin}
+                    className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold flex items-center gap-1 cursor-pointer ml-1"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>{zh ? '运行' : 'Run'}</span>
+                  </button>
+                </div>
               </div>
               <textarea
                 value={project.stdinText}
                 onChange={(e) => onUpdateStdin(e.target.value)}
                 className="flex-1 min-h-[96px] p-2 rounded-lg border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-black/30 font-mono text-[11px] resize-none"
-                placeholder={zh ? '输入 Stdin 测试数据...' : 'Enter stdin...'}
+                placeholder={zh ? '输入 Stdin 测试数据，或点击上方 #1/#2 快速填充样例...' : 'Enter stdin or pick #1/#2 sample...'}
               />
             </div>
 
             <div className="md:col-span-8 flex flex-col gap-1.5 min-h-[100px]">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span className="text-slate-500">
+                <span className="text-slate-500 truncate max-w-[340px]">
                   {lastRunResult?.compileCommand ? (
                     <span className="font-mono">{lastRunResult.compileCommand}</span>
                   ) : (
                     zh ? '标准输出与编译日志' : 'Stdout & Build Log'
                   )}
                 </span>
-                {lastRunResult && (
-                  <span
-                    className={`font-mono font-semibold tabular-nums ${
-                      lastRunResult.ok
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-rose-600 dark:text-rose-400'
-                    }`}
-                  >
-                    {lastRunResult.status || (lastRunResult.ok ? 'AC' : 'RE')} · {lastRunResult.durationMs} ms ·{' '}
-                    {lastRunResult.engine || 'sandbox'}
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {lastRunResult && (
+                    <span
+                      className={`font-mono font-semibold tabular-nums ${
+                        lastRunResult.ok
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {lastRunResult.status || (lastRunResult.ok ? 'AC' : 'RE')} · {lastRunResult.durationMs} ms
+                      {formatMemoryUsage(lastRunResult.memoryKb)
+                        ? ` · ${formatMemoryUsage(lastRunResult.memoryKb)}`
+                        : ''}
+                      {' · '}
+                      {lastRunResult.engine || 'sandbox'}
+                    </span>
+                  )}
+                  {lastRunResult?.stdout && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(lastRunResult.stdout);
+                        setCopiedStdout(true);
+                        setTimeout(() => setCopiedStdout(false), 1400);
+                      }}
+                      className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/10 text-slate-500 flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedStdout ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedStdout ? (zh ? '已复制' : 'Copied') : zh ? '复制' : 'Copy'}</span>
+                    </button>
+                  )}
+                  {lastRunResult && !lastRunResult.ok && lastRunResult.status !== 'CE' && (
+                    <>
+                      {onRunWithSanitizer && (
+                        <button
+                          type="button"
+                          onClick={onRunWithSanitizer}
+                          className="px-1.5 py-0.5 rounded border border-rose-500/35 text-rose-600 dark:text-rose-300 hover:bg-rose-500/10 flex items-center gap-1 cursor-pointer"
+                        >
+                          <ShieldAlert className="w-3 h-3" />
+                          <span>{zh ? 'ASan 重测' : 'Run ASan'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onOpenDebugStudioTab('debugger')}
+                        className="px-1.5 py-0.5 rounded border border-amber-500/35 text-amber-600 dark:text-amber-300 hover:bg-amber-500/10 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Bug className="w-3 h-3" />
+                        <span>{zh ? '单步追踪' : 'Step Trace'}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
 
               <div className="flex-1 flex flex-col gap-2 min-h-[96px]">
@@ -238,8 +315,8 @@ export const IdeBottomConsole: React.FC<IdeBottomConsoleProps> = ({
                   {lastRunResult
                     ? lastRunResult.stdout || (lastRunResult.ok ? (zh ? '(程序无输出)' : '(empty stdout)') : '')
                     : zh
-                      ? '按 Ctrl/Cmd + Enter 编译并运行当前程序。'
-                      : 'Press Ctrl/Cmd + Enter to compile and run.'}
+                      ? '按 Ctrl/Cmd + Enter 或 F9 编译并运行当前程序。'
+                      : 'Press Ctrl/Cmd + Enter or F9 to compile and run.'}
                 </pre>
               </div>
             </div>
@@ -289,6 +366,7 @@ export const IdeBottomConsole: React.FC<IdeBottomConsoleProps> = ({
                   <th className="py-1.5 px-2">Subtask</th>
                   <th className="py-1.5 px-2">Status</th>
                   <th className="py-1.5 px-2">Time</th>
+                  <th className="py-1.5 px-2">Memory</th>
                   <th className="py-1.5 px-2">Score</th>
                 </tr>
               </thead>
@@ -301,7 +379,7 @@ export const IdeBottomConsole: React.FC<IdeBottomConsoleProps> = ({
                       className={`py-1.5 px-2 font-bold ${
                         tc.status === 'AC'
                           ? 'text-emerald-500'
-                          : tc.status === 'WA' || tc.status === 'RE'
+                          : tc.status === 'WA' || tc.status === 'RE' || tc.status === 'MLE'
                             ? 'text-rose-500'
                             : 'text-amber-500'
                       }`}
@@ -309,6 +387,9 @@ export const IdeBottomConsole: React.FC<IdeBottomConsoleProps> = ({
                       {tc.status}
                     </td>
                     <td className="py-1.5 px-2">{tc.durationMs} ms</td>
+                    <td className="py-1.5 px-2 text-slate-500">
+                      {formatMemoryUsage(tc.memoryKb) || '—'}
+                    </td>
                     <td className="py-1.5 px-2">{tc.status === 'AC' ? tc.score : 0} / {tc.score}</td>
                   </tr>
                 ))}
